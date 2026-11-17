@@ -97,6 +97,10 @@ NOTIFICATION_PRESET = "PRESET"
 
 CONNECTION_RETRY_DELAY = 1  # seconds to reconnect
 CONNECTION_TIMEOUT = 10  # seconds to wait for the gateway to accept
+KEEPALIVE_IDLE = 30  # seconds of silence before TCP keepalive probes start
+KEEPALIVE_INTERVAL = 10  # seconds between keepalive probes
+KEEPALIVE_COUNT = 3  # unanswered probes before the connection is dropped
+UNACKED_TIMEOUT = 60  # seconds sent data may go unacknowledged before that
 MESSAGE_DELAY = 0.2  # seconds between sending
 
 # Panel temperature polling: one request at a time, round-robin over the panels
