@@ -186,7 +186,7 @@ class DynaliteDevices:
         # register the panel temperature sensors
         self.register_temperature_panels(configurator.temperature_panels)
         # callback for all devices
-        if self._new_device_func and self._waiting_devices:
+        if self._waiting_devices:
             self._new_device_func(self._waiting_devices)
             self._waiting_devices = []
         self._configured = True
