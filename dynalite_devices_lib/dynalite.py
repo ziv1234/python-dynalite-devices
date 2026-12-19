@@ -101,6 +101,13 @@ class Dynalite:
                     return  # stop loop
                 # Don't overload the network
                 await asyncio.sleep(CONNECTION_RETRY_DELAY)
+            if self._resetting:
+                # Reset was called while reconnecting, when there was no
+                # writer for it to close
+                assert self._writer
+                self._writer.close()
+                self._reader = None
+                return  # stop loop
             self.broadcast(DynetEvent(event_type=EVENT_CONNECTED))
 
     def broadcast(self, event: DynetEvent) -> None:

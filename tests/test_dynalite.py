@@ -414,3 +414,30 @@ async def test_dynalite_disconnect_closes_socket(mock_gateway):
 async def test_dynalite_read_error_reconnects(mock_gateway, error):
     """Test that any socket error while reading leads to a reconnect."""
     await _break_connection_and_reconnect(mock_gateway, error)
+
+
+@pytest.mark.asyncio
+async def test_dynalite_reset_while_reconnecting(mock_gateway):
+    """Test a reset that lands just before a reconnect succeeds."""
+    [device] = mock_gateway.configure_dyn_dev(
+        {
+            dyn_const.CONF_ACTIVE: False,
+            dyn_const.CONF_AREA: {"1": {dyn_const.CONF_CHANNEL: {"1": {}}}},
+            dyn_const.CONF_PRESET: {},
+        },
+    )
+    assert await mock_gateway.async_setup_dyn_dev()
+    await mock_gateway.check_single_update(None)
+    with patch("dynalite_devices_lib.dynalite.CONNECTION_RETRY_DELAY", 0.1):
+        # The gateway drops the connection but keeps accepting new ones
+        mock_gateway.reset_connection()
+        await asyncio.sleep(0.05)
+        await mock_gateway.check_single_update(None)
+        assert not device.available
+        # Nothing arrives on the new connection, as on a quiet bus
+        await asyncio.wait_for(mock_gateway.dyn_dev.async_reset(), timeout=1)
+        await asyncio.sleep(0.05)
+    # The new connection was closed and never reported as connected
+    assert mock_gateway.writer is None
+    assert not device.available
+    mock_gateway.update_dev_func.assert_not_called()
