@@ -355,12 +355,11 @@ async def test_dynalite_connect_timeout(mock_gateway):
     async def never_connects(*args, **kwargs):
         await asyncio.sleep(10)
 
-    with patch("dynalite_devices_lib.dynalite.CONNECTION_TIMEOUT", 0.05), patch(
-        "dynalite_devices_lib.dynalite.asyncio.open_connection", never_connects
+    with (
+        patch("dynalite_devices_lib.dynalite.CONNECTION_TIMEOUT", 0.05),
+        patch("dynalite_devices_lib.dynalite.asyncio.open_connection", never_connects),
     ):
-        assert not await asyncio.wait_for(
-            mock_gateway.async_setup_dyn_dev(), timeout=1
-        )
+        assert not await asyncio.wait_for(mock_gateway.async_setup_dyn_dev(), timeout=1)
 
 
 async def _break_connection_and_reconnect(mock_gateway, error):
@@ -378,8 +377,9 @@ async def _break_connection_and_reconnect(mock_gateway, error):
     dynalite = mock_gateway.dyn_dev._dynalite
     old_writer = mock_gateway.writer
     old_library_writer = dynalite._writer
-    with patch("dynalite_devices_lib.dynalite.CONNECTION_RETRY_DELAY", 0.1), patch.object(
-        dynalite._reader, "read", side_effect=error
+    with (
+        patch("dynalite_devices_lib.dynalite.CONNECTION_RETRY_DELAY", 0.1),
+        patch.object(dynalite._reader, "read", side_effect=error),
     ):
         # One byte wakes the pending read, so the next read raises
         await mock_gateway.receive_message(bytes([SyncType.LOGICAL.value]))

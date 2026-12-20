@@ -1,6 +1,5 @@
 """Tests for DynaliteDevices."""
 
-
 from unittest.mock import patch
 
 import pytest
