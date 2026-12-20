@@ -1,7 +1,7 @@
 """Class to create devices from a Dynalite hub."""
 
 import asyncio
-from typing import Any, Callable, Dict, List, Optional, Set, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from .config import DynaliteConfig
 from .const import (
@@ -15,11 +15,13 @@ from .const import (
     CONF_ACTION_STOP,
     CONF_AREA,
     CONF_AREA_OVERRIDE,
+    CONF_BOX,
     CONF_CHANNEL,
     CONF_CHANNEL_COVER,
     CONF_CHANNEL_TYPE,
     CONF_CLOSE_PRESET,
     CONF_DEVICE_CLASS,
+    CONF_DEVICE_CODE,
     CONF_DURATION,
     CONF_FADE,
     CONF_HIDDEN_ENTITY,
@@ -32,6 +34,8 @@ from .const import (
     CONF_ROOM,
     CONF_ROOM_OFF,
     CONF_ROOM_ON,
+    CONF_STATE_TYPE,
+    CONF_STATE_VALUE,
     CONF_STOP_PRESET,
     CONF_TEMPLATE,
     CONF_TILT_TIME,
@@ -43,6 +47,7 @@ from .const import (
     EVENT_CONNECTED,
     EVENT_DISCONNECTED,
     EVENT_PACKET,
+    EVENT_PHYSICAL_STATE,
     EVENT_PRESET,
     LOGGER,
     NOTIFICATION_PACKET,
@@ -59,6 +64,14 @@ from .switch import (
     DynaliteDualPresetSwitchDevice,
     DynalitePresetSwitchDevice,
 )
+from .temperature import (
+    DynalitePanelTemperatureDevice,
+    DynalitePanelTemperaturePoller,
+    decode_temperature,
+)
+
+# A temperature panel is identified by its device code and box
+PanelKey = Tuple[int, int]
 
 
 class DynaliteNotification:
@@ -119,6 +132,11 @@ class DynaliteDevices:
         self._dynalite = Dynalite(broadcast_func=self.handle_event)
         self._resetting = False
         self._default_presets: Dict[int, Any] = {}
+        self._temperature_panels: Dict[PanelKey, Dict[str, Any]] = {}
+        self._added_temperature_panels: Dict[
+            PanelKey, DynalitePanelTemperatureDevice
+        ] = {}
+        self._temperature_poller = DynalitePanelTemperaturePoller()
 
     async def async_setup(self) -> bool:
         """Set up a Dynalite bridge based on host parameter in the config."""
@@ -165,6 +183,8 @@ class DynaliteDevices:
         self.register_rooms()
         # register the time covers
         self.register_time_covers()
+        # register the panel temperature sensors
+        self.register_temperature_panels(configurator.temperature_panels)
         # callback for all devices
         if self._new_device_func and self._waiting_devices:
             self._new_device_func(self._waiting_devices)
@@ -218,6 +238,37 @@ class DynaliteDevices:
                     new_device.set_device(4, channel_device)
                 self.register_new_device(new_device)
 
+    def register_temperature_panels(
+        self, temperature_panels: Dict[int, Dict[str, Any]]
+    ) -> None:
+        """Register the panel temperature sensors and set which ones are polled."""
+        old_keys = set(self._temperature_panels)
+        self._temperature_panels = {
+            (panel_config[CONF_DEVICE_CODE], box): panel_config
+            for box, panel_config in temperature_panels.items()
+        }
+        for key, panel_config in self._temperature_panels.items():
+            if key in self._added_temperature_panels:
+                self._added_temperature_panels[key].set_state_type(
+                    panel_config[CONF_STATE_TYPE]
+                )
+                continue
+            device_code, box = key
+            new_device = DynalitePanelTemperatureDevice(
+                device_code, box, panel_config[CONF_STATE_TYPE], self
+            )
+            self._added_temperature_panels[key] = new_device
+            self.register_new_device(new_device)
+        self._temperature_poller.set_panels(
+            [
+                self._added_temperature_panels[key]
+                for key in sorted(self._temperature_panels)
+            ]
+        )
+        # panels that are no longer configured become unavailable
+        for key in old_keys - set(self._temperature_panels):
+            self.update_device(self._added_temperature_panels[key])
+
     def register_new_device(self, device: DynaliteBaseDevice) -> None:
         """Register a new device and group all the ones prior to CONFIGURED event together."""
         # after initial configuration, every new device gets sent on its own. The initial ones are bunched together
@@ -252,10 +303,14 @@ class DynaliteDevices:
         if event.event_type == EVENT_CONNECTED:
             LOGGER.debug("Received CONNECTED message")
             self.connected = True
+            if not self._resetting:
+                assert self._loop
+                self._temperature_poller.start(self._loop)
             self.update_device()
         elif event.event_type == EVENT_DISCONNECTED:
             LOGGER.debug("Received DISCONNECTED message")
             self.connected = False
+            self._temperature_poller.stop()
             self.update_device()
         elif event.event_type == EVENT_PRESET:
             LOGGER.debug("Received PRESET message")
@@ -273,6 +328,9 @@ class DynaliteDevices:
         elif event.event_type == EVENT_CHANNEL:
             LOGGER.debug("Received CHANNEL message")
             self.handle_channel_change(event)
+        elif event.event_type == EVENT_PHYSICAL_STATE:
+            LOGGER.debug("Received PHYSICAL_STATE message")
+            self.handle_physical_state(event)
         else:
             assert event.event_type == EVENT_PACKET
             assert event.data
@@ -421,6 +479,22 @@ class DynaliteDevices:
                 channel_to_set.update_level(target_level, target_level)
                 self.update_device(channel_to_set)
 
+    def handle_physical_state(self, event: DynetEvent) -> None:
+        """Update a panel temperature from a physical state reply."""
+        assert event.data
+        key = (event.data[CONF_DEVICE_CODE], event.data[CONF_BOX])
+        panel_config = self._temperature_panels.get(key)
+        if (
+            panel_config is None
+            or panel_config[CONF_STATE_TYPE] != event.data[CONF_STATE_TYPE]
+        ):
+            return
+        temperature = decode_temperature(*event.data[CONF_STATE_VALUE])
+        if temperature is None:
+            LOGGER.debug("Invalid temperature reply - data=%s", event.data)
+            return
+        self._added_temperature_panels[key].update_temperature(temperature)
+
     def add_timer_listener(self, callback_func: Callable[[], None]) -> None:
         """Add a listener to the timer and start if needed."""
         self._timer_callbacks.add(callback_func)
@@ -467,6 +541,12 @@ class DynaliteDevices:
     def request_channel_level(self, area: int, channel: int) -> None:
         """Send a request to an area to report the preset."""
         self._dynalite.request_channel_level(area, channel)
+
+    def request_physical_state(
+        self, device_code: int, box: int, state_type: int
+    ) -> None:
+        """Send a request to a device to report a physical state."""
+        self._dynalite.request_physical_state(device_code, box, state_type)
 
     def write_packet(self, packet: DynetPacket) -> None:
         """Send a raw Dynet packet to the gateway.
@@ -542,6 +622,15 @@ class DynaliteDevices:
         except KeyError:
             return 0
 
+    def get_temperature_panel_name(self, device_code: int, box: int) -> str:
+        """Return the name of a temperature panel."""
+        panel_config = self._temperature_panels.get((device_code, box), {})
+        return panel_config.get(CONF_NAME, f"Panel {box}")
+
+    def temperature_panel_available(self, device_code: int, box: int) -> bool:
+        """Return whether a temperature panel is configured and connected."""
+        return self.connected and (device_code, box) in self._temperature_panels
+
     def get_master_area(self, area: int) -> str:
         """Get the master area when combining entities from different Dynet areas to the same area."""
         assert area in self._area
@@ -555,6 +644,7 @@ class DynaliteDevices:
     async def async_reset(self) -> None:
         """Reset the connections and timers."""
         self._resetting = True
+        self._temperature_poller.stop()
         await self._dynalite.async_reset()
         while self._timer_active:
             await asyncio.sleep(0.1)

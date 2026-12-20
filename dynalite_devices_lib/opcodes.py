@@ -97,3 +97,10 @@ class OpcodeType(Enum):
     def has_value(cls, value: int) -> bool:
         """Return the item that has this as a value."""
         return any(value == item.value for item in cls)
+
+
+class DeviceOpcodeType(Enum):
+    """Opcodes of DEVICE (0x5C) packets, in byte 3 of the packet."""
+
+    REQUEST_PHYSICAL_STATE = 183  # 0xb7
+    REPLY_PHYSICAL_STATE = 184  # 0xb8

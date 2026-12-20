@@ -16,6 +16,7 @@ from .const import (
     CONF_CLOSE_PRESET,
     CONF_DEFAULT,
     CONF_DEVICE_CLASS,
+    CONF_DEVICE_CODE,
     CONF_DURATION,
     CONF_FADE,
     CONF_HIDDEN_ENTITY,
@@ -24,6 +25,7 @@ from .const import (
     CONF_NAME,
     CONF_NO_DEFAULT,
     CONF_OPEN_PRESET,
+    CONF_PANEL,
     CONF_POLL_TIMER,
     CONF_PORT,
     CONF_PRESET,
@@ -31,13 +33,17 @@ from .const import (
     CONF_ROOM,
     CONF_ROOM_OFF,
     CONF_ROOM_ON,
+    CONF_STATE_TYPE,
     CONF_STOP_PRESET,
+    CONF_TEMPERATURE,
     CONF_TEMPLATE,
     CONF_TILT_TIME,
     CONF_TIME_COVER,
     CONF_TRIGGER,
     DEFAULT_CHANNEL_TYPE,
     DEFAULT_NAME,
+    DEFAULT_PANEL_DEVICE_CODE,
+    DEFAULT_PANEL_STATE_TYPE,
     DEFAULT_PORT,
     DEFAULT_PRESETS,
     DEFAULT_QUERY_CHANNEL,
@@ -107,6 +113,57 @@ class DynaliteConfig:
                 templates,
                 self.default_presets,
             )
+        # create the panels to read the temperature from
+        self.temperature_panels = self.configure_temperature_panels(
+            config.get(CONF_TEMPERATURE, {})
+        )
+
+    @staticmethod
+    def configure_byte(value: Union[int, str], conf: str) -> int:
+        """Return a byte from an int or a string such as '253' or '0xFD'."""
+        if isinstance(value, str) and value.strip().lower().startswith("0x"):
+            result = int(value, 16)
+        else:
+            result = int(value)
+        if not 0 <= result <= 255:
+            raise ValueError(f"{conf} must be 0-255, got {value}")
+        return result
+
+    @staticmethod
+    def configure_temperature_panels(
+        temperature_config: Dict[str, Any]
+    ) -> Dict[int, Dict[str, Union[str, int]]]:
+        """Return the configuration of the panels to read the temperature from.
+
+        Panels are a dict of box to panel config, or a list of boxes.
+        """
+        default_device_code = DynaliteConfig.configure_byte(
+            temperature_config.get(CONF_DEVICE_CODE, DEFAULT_PANEL_DEVICE_CODE),
+            CONF_DEVICE_CODE,
+        )
+        default_state_type = DynaliteConfig.configure_byte(
+            temperature_config.get(CONF_STATE_TYPE, DEFAULT_PANEL_STATE_TYPE),
+            CONF_STATE_TYPE,
+        )
+        panels = temperature_config.get(CONF_PANEL, {})
+        if not isinstance(panels, dict):
+            panels = {box: {} for box in panels}
+        result: Dict[int, Dict[str, Union[str, int]]] = {}
+        for box_val, panel_config in panels.items():  # box may be a string '26'
+            box = DynaliteConfig.configure_byte(box_val, CONF_PANEL)
+            panel_config = panel_config or {}
+            result[box] = {
+                CONF_NAME: panel_config.get(CONF_NAME, f"Panel {box}"),
+                CONF_DEVICE_CODE: DynaliteConfig.configure_byte(
+                    panel_config.get(CONF_DEVICE_CODE, default_device_code),
+                    CONF_DEVICE_CODE,
+                ),
+                CONF_STATE_TYPE: DynaliteConfig.configure_byte(
+                    panel_config.get(CONF_STATE_TYPE, default_state_type),
+                    CONF_STATE_TYPE,
+                ),
+            }
+        return result
 
     @staticmethod
     def configure_preset(

@@ -8,6 +8,8 @@ Class that handles inbound requests on the Dynet network and fires events.
 @ Notes:        Requires a RS485 to IP gateway (Do not use the Dynalite one - use something cheaper)
 """
 
+from typing import Optional
+
 from .const import (
     CONF_ACT_LEVEL,
     CONF_ACTION,
@@ -16,15 +18,21 @@ from .const import (
     CONF_ACTION_REPORT,
     CONF_ACTION_STOP,
     CONF_AREA,
+    CONF_BOX,
     CONF_CHANNEL,
+    CONF_DEVICE_CODE,
     CONF_FADE,
     CONF_PRESET,
+    CONF_STATE_TYPE,
+    CONF_STATE_VALUE,
     CONF_TRGT_LEVEL,
     EVENT_CHANNEL,
+    EVENT_PHYSICAL_STATE,
     EVENT_PRESET,
 )
 from .dynet import DynetPacket
 from .event import DynetEvent
+from .opcodes import DeviceOpcodeType
 
 
 class DynetInbound:
@@ -33,6 +41,22 @@ class DynetInbound:
     def __init__(self) -> None:
         """Initialize the object."""
         pass
+
+    @staticmethod
+    def device_packet(packet: DynetPacket) -> Optional[DynetEvent]:
+        """Handle a DEVICE (0x5C) packet, or return None if it is not handled."""
+        device_code, box, opcode, state_type, value_1, value_2 = packet.raw_msg[1:7]
+        if opcode == DeviceOpcodeType.REPLY_PHYSICAL_STATE.value:
+            return DynetEvent(
+                event_type=EVENT_PHYSICAL_STATE,
+                data={
+                    CONF_DEVICE_CODE: device_code,
+                    CONF_BOX: box,
+                    CONF_STATE_TYPE: state_type,
+                    CONF_STATE_VALUE: [value_1, value_2],
+                },
+            )
+        return None
 
     @staticmethod
     def preset(packet: DynetPacket) -> DynetEvent:
