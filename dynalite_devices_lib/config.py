@@ -131,7 +131,7 @@ class DynaliteConfig:
 
     @staticmethod
     def configure_temperature_panels(
-        temperature_config: Dict[str, Any]
+        temperature_config: Dict[str, Any],
     ) -> Dict[int, Dict[str, Union[str, int]]]:
         """Return the configuration of the panels to read the temperature from.
 

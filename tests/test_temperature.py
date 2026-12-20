@@ -44,18 +44,20 @@ def request_packet(box, device_code=0xFD, state_type=0x12):
 @pytest.fixture
 def fast_polling():
     """Shorten the polling constants so tests run quickly."""
-    with patch(
-        "dynalite_devices_lib.temperature.TEMPERATURE_MIN_REQUEST_GAP", GAP
-    ), patch("dynalite_devices_lib.temperature.TEMPERATURE_POLL_PERIOD", PERIOD):
+    with (
+        patch("dynalite_devices_lib.temperature.TEMPERATURE_MIN_REQUEST_GAP", GAP),
+        patch("dynalite_devices_lib.temperature.TEMPERATURE_POLL_PERIOD", PERIOD),
+    ):
         yield
 
 
 @pytest.fixture
 def no_polling():
     """Make polling so slow that only the first request is sent in a test."""
-    with patch(
-        "dynalite_devices_lib.temperature.TEMPERATURE_MIN_REQUEST_GAP", 1000
-    ), patch("dynalite_devices_lib.temperature.TEMPERATURE_POLL_PERIOD", 1000):
+    with (
+        patch("dynalite_devices_lib.temperature.TEMPERATURE_MIN_REQUEST_GAP", 1000),
+        patch("dynalite_devices_lib.temperature.TEMPERATURE_POLL_PERIOD", 1000),
+    ):
         yield
 
 
@@ -274,7 +276,8 @@ async def test_polling_spacing_many_panels(mock_gateway, fast_polling):
     assert [box for (_, box) in requests] == (boxes * 2)[: len(requests)]
     times = [time for (time, _) in requests]
     assert all(
-        later - earlier >= GAP * 0.99 for earlier, later in zip(times, times[1:])
+        later - earlier >= GAP * 0.99
+        for earlier, later in zip(times, times[1:], strict=False)
     )
     # with 20 panels and a gap of GAP, the cycle stretches beyond PERIOD
     assert times[20] - times[0] >= 20 * GAP * 0.99 > PERIOD
@@ -293,7 +296,8 @@ async def test_polling_spacing_few_panels(mock_gateway, fast_polling):
     assert [box for (_, box) in requests[:5]] == [1, 2, 3, 1, 2]
     times = [time for (time, _) in requests]
     assert all(
-        later - earlier >= PERIOD / 3 * 0.99 for earlier, later in zip(times, times[1:])
+        later - earlier >= PERIOD / 3 * 0.99
+        for earlier, later in zip(times, times[1:], strict=False)
     )
     assert times[3] - times[0] >= PERIOD * 0.99
 
