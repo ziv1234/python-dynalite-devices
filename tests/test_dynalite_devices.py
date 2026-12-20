@@ -1,8 +1,11 @@
 """Tests for DynaliteDevices."""
 
 
+from unittest.mock import patch
+
 import pytest
 
+from dynalite_devices_lib import DynetPacket as PublicDynetPacket
 import dynalite_devices_lib.const as dyn_const
 from dynalite_devices_lib.dynet import DynetPacket
 
@@ -324,3 +327,46 @@ async def test_dynalite_devices_request_area_preset(mock_gateway):
     await mock_gateway.check_single_write(DynetPacket.request_area_preset_packet(3, 3))
     mock_gateway.dyn_dev.request_area_preset(4, 9)
     await mock_gateway.check_single_write(DynetPacket.request_area_preset_packet(4, 9))
+
+
+@pytest.mark.asyncio
+async def test_dynalite_devices_write_packet(mock_gateway):
+    """Test that a raw packet is sent through the internal write path."""
+    mock_gateway.configure_dyn_dev({dyn_const.CONF_ACTIVE: False}, 0)
+    assert await mock_gateway.async_setup_dyn_dev()
+    await mock_gateway.check_single_update(None)
+    packet = PublicDynetPacket(area=0x41, command=0x49, data=[0x0C, 0x00, 0x00])
+    with patch.object(
+        mock_gateway.dyn_dev._dynalite,
+        "write",
+        wraps=mock_gateway.dyn_dev._dynalite.write,
+    ) as internal_write:
+        mock_gateway.dyn_dev.write_packet(packet)
+    internal_write.assert_called_once_with(packet)
+    await mock_gateway.check_single_write(packet)
+    assert packet.msg == bytearray([0x1C, 0x41, 0x0C, 0x49, 0x00, 0x00, 0xFF, 0x4F])
+
+
+@pytest.mark.asyncio
+async def test_dynalite_devices_write_packet_before_connect(mock_gateway):
+    """Test that a raw packet written before connecting is queued and sent."""
+    mock_gateway.configure_dyn_dev({dyn_const.CONF_ACTIVE: False}, 0)
+    packet = PublicDynetPacket(area=0x41, command=0x49, data=[0x0C, 0x00, 0x00])
+    mock_gateway.dyn_dev.write_packet(packet)
+    await mock_gateway.check_writes([])
+    assert await mock_gateway.async_setup_dyn_dev()
+    await mock_gateway.check_single_update(None)
+    await mock_gateway.check_single_write(packet)
+
+
+@pytest.mark.asyncio
+async def test_dynalite_devices_write_packet_after_reset(mock_gateway):
+    """Test that a raw packet written after a reset is dropped without raising."""
+    mock_gateway.configure_dyn_dev({dyn_const.CONF_ACTIVE: False}, 0)
+    assert await mock_gateway.async_setup_dyn_dev()
+    await mock_gateway.check_single_update(None)
+    await mock_gateway.dyn_dev.async_reset()
+    packet = PublicDynetPacket(area=0x41, command=0x49, data=[0x0C, 0x00, 0x00])
+    mock_gateway.dyn_dev.write_packet(packet)
+    await mock_gateway.check_writes([])
+    assert mock_gateway.dyn_dev._dynalite._out_buffer == []
