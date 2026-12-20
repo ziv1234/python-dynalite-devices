@@ -51,6 +51,7 @@ from .const import (
 from .cover import DynaliteTimeCoverDevice, DynaliteTimeCoverWithTiltDevice
 from .dynalite import Dynalite
 from .dynalitebase import DynaliteBaseDevice
+from .dynet import DynetPacket
 from .event import DynetEvent
 from .light import DynaliteChannelLightDevice
 from .switch import (
@@ -466,6 +467,17 @@ class DynaliteDevices:
     def request_channel_level(self, area: int, channel: int) -> None:
         """Send a request to an area to report the preset."""
         self._dynalite.request_channel_level(area, channel)
+
+    def write_packet(self, packet: DynetPacket) -> None:
+        """Send a raw Dynet packet to the gateway.
+
+        The packet goes through the same internal write path as the library's
+        own sends, so it is queued and throttled the same way. Like those sends,
+        it never raises: a packet written before the connection is up, or while
+        reconnecting, is queued and sent once connected; a packet written after
+        async_reset goes to the closed connection and is dropped.
+        """
+        self._dynalite.write(packet)
 
     def get_area_name(self, area: int) -> str:
         """Return the name of an area."""
