@@ -24,3 +24,10 @@ repos:
           - --format=custom
           - --configfile=tests/bandit.yaml
         files: ^(dynalite_devices_lib|tests)/.+\.py$
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v2.5.0
+    hooks:
+      - id: mypy
+        args: [dynalite_devices_lib]
+        pass_filenames: false
+        files: ^dynalite_devices_lib/.+\.py$
