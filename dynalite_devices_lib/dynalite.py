@@ -149,6 +149,13 @@ class Dynalite:
         packet = DynetPacket.request_area_preset_packet(area, query_channel)
         self.write(packet)
 
+    def request_physical_state(
+        self, device_code: int, box: int, state_type: int
+    ) -> None:
+        """Request a physical state (e.g. temperature) of a device."""
+        packet = DynetPacket.request_physical_state_packet(device_code, box, state_type)
+        self.write(packet)
+
     def next_packet(self) -> Optional[DynetPacket]:
         """Get a valid packet from in_buffer."""
         packet = None
@@ -167,16 +174,20 @@ class Dynalite:
                     self._in_buffer = self._in_buffer[8:]
                     continue
                 if first_byte == SyncType.DEVICE.value:
-                    LOGGER.debug(
-                        "Not handling Dynet DEVICE message %s", self._in_buffer[:8]
-                    )
+                    # Always passed on as a raw packet. Only decoded further
+                    # when the checksum is valid
+                    device_msg = self._in_buffer[:8]
                     self.broadcast(
                         DynetEvent(
                             event_type=EVENT_PACKET,
-                            data={EVENT_PACKET: self._in_buffer[:8]},
+                            data={EVENT_PACKET: device_msg},
                         )
                     )
                     self._in_buffer = self._in_buffer[8:]
+                    try:
+                        packet = DynetPacket(msg=device_msg)
+                    except PacketError as err:
+                        LOGGER.debug("Not handling Dynet DEVICE message (%s)", err)
                     continue
                 assert first_byte == SyncType.LOGICAL.value
                 try:
@@ -202,6 +213,11 @@ class Dynalite:
     @staticmethod
     def event_from_packet(packet: DynetPacket) -> Optional[DynetEvent]:
         """Create an event from a valid packet."""
+        if packet.is_device_packet:
+            device_event = DynetInbound.device_packet(packet)
+            if device_event is None:
+                LOGGER.debug("Unhandled Dynet DEVICE Inbound: %s", packet)
+            return device_event
         if packet.opcode_type is not None:
             inbound_handler = DynetInbound()
             if hasattr(inbound_handler, packet.opcode_type.lower()):

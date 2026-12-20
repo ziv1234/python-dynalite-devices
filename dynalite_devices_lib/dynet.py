@@ -11,7 +11,7 @@ Library to handle Dynet networks.
 import json
 from typing import List, Optional
 
-from .opcodes import OpcodeType, SyncType
+from .opcodes import DeviceOpcodeType, OpcodeType, SyncType
 
 
 class PacketError(Exception):
@@ -81,6 +81,11 @@ class DynetPacket:
         if OpcodeType.has_value(self.command):
             return OpcodeType(self.command).name
         return None
+
+    @property
+    def is_device_packet(self) -> bool:
+        """Return whether this is a DEVICE (0x5C) packet."""
+        return self._msg[0] == SyncType.DEVICE.value
 
     @property
     def raw_msg(self) -> List[int]:
@@ -191,3 +196,20 @@ class DynetPacket:
             command=OpcodeType.FADE_CHANNEL_AREA_TO_PRESET.value,
             data=[channel - 1, preset - 1, fade_time],
         )
+
+    @staticmethod
+    def request_physical_state_packet(
+        device_code: int, box: int, state_type: int
+    ) -> "DynetPacket":
+        """Create a DEVICE packet requesting a physical state, e.g. a temperature."""
+        msg = [
+            SyncType.DEVICE.value,
+            device_code,
+            box,
+            DeviceOpcodeType.REQUEST_PHYSICAL_STATE.value,
+            state_type,
+            0,
+            0,
+        ]
+        msg.append(DynetPacket.calc_sum(msg))
+        return DynetPacket(msg=msg)
