@@ -348,6 +348,19 @@ async def test_dynalite_devices_write_packet(mock_gateway):
 
 
 @pytest.mark.asyncio
+async def test_dynalite_devices_write_device_packet(mock_gateway):
+    """Test that a raw DEVICE (0x5C) packet is sent unchanged."""
+    mock_gateway.configure_dyn_dev({dyn_const.CONF_ACTIVE: False}, 0)
+    assert await mock_gateway.async_setup_dyn_dev()
+    await mock_gateway.check_single_update(None)
+    msg = [0x5C, 0xFD, 0x1A, 0xB7, 0x12, 0x00, 0x00, 0xC4]
+    packet = PublicDynetPacket(msg=msg)
+    mock_gateway.dyn_dev.write_packet(packet)
+    await mock_gateway.check_single_write(packet)
+    assert packet.msg == bytearray(msg)
+
+
+@pytest.mark.asyncio
 async def test_dynalite_devices_write_packet_before_connect(mock_gateway):
     """Test that a raw packet written before connecting is queued and sent."""
     mock_gateway.configure_dyn_dev({dyn_const.CONF_ACTIVE: False}, 0)

@@ -58,10 +58,17 @@ class DynetPacket:
                 raise PacketError(f"Wrong message size of {len(msg)} - should be 8")
             self._msg = msg
             sync = msg[0]
-            assert sync == SyncType.LOGICAL.value
-            self.area = msg[1]
-            self.command = msg[3]
-            self.data = [msg[2], msg[4], msg[5]]
+            if sync == SyncType.DEVICE.value:
+                # Device (physical) packets address a device, not an area, so
+                # they have no area or logical command. Data holds bytes 1-6.
+                self.area = -1
+                self.command = -1
+                self.data = [int(byte) for byte in msg[1:7]]
+            else:
+                assert sync == SyncType.LOGICAL.value
+                self.area = msg[1]
+                self.command = msg[3]
+                self.data = [msg[2], msg[4], msg[5]]
             chk = msg[7]
             if chk != self.calc_sum(msg):
                 raise PacketError(
