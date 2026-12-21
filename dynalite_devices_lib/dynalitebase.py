@@ -50,6 +50,13 @@ class DynaliteBaseDevice(ABC):
         """Add a listener for changes."""
         self._listeners.append(listener)
 
+    def remove_listener(
+        self, listener: Callable[["DynaliteBaseDevice", bool], None]
+    ) -> None:
+        """Remove a listener, if it was added."""
+        if listener in self._listeners:
+            self._listeners.remove(listener)
+
     def update_listeners(self, stop_fade: bool = False) -> None:
         """Update all listeners."""
         for listener in self._listeners:
@@ -114,6 +121,15 @@ class DynaliteMultiDevice(DynaliteBaseDevice):
         """Set one of the attached devices."""
         self._devices[devnum] = device
         device.add_listener(self.listener)
+
+    def has_device(self, device: DynaliteBaseDevice) -> bool:
+        """Return whether a device is one of the attached devices."""
+        return any(attached is device for attached in self._devices.values())
+
+    def release_devices(self) -> None:
+        """Stop listening to the attached devices, when this one is dropped."""
+        for device in self._devices.values():
+            device.remove_listener(self.listener)
 
     def listener(self, device: DynaliteBaseDevice, stop_fade: bool) -> None:
         """Update the device since its internal devices changed."""
