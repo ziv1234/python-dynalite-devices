@@ -164,6 +164,11 @@ class DynaliteTimeCoverDevice(DynaliteMultiDevice):
         await device.async_turn_on()
         self.update_level(self._current_position, self._current_position)
 
+    def release_devices(self) -> None:
+        """Also stop the position timer, when this cover is dropped."""
+        self._bridge.remove_timer_listener(self.timer_callback)
+        super().release_devices()
+
     def listener(self, device: DynaliteBaseDevice, stop_fade: bool) -> None:
         """Update according to updates in underlying devices."""
         if device == self.get_device(1):

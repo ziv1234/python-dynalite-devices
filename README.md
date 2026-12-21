@@ -32,6 +32,20 @@ seconds between requests and each panel at most once a minute, while connected.
 A panel becomes unavailable after 3 unanswered requests in a row, and available
 again on its next valid reply. Changes are reported through `update_device_func`.
 
+## Forgetting a device
+
+`DynaliteDevices.forget_device(unique_id)` drops a device from the library, for
+an application that deleted it on its side. The next `configure()` that still
+includes it, or autodiscovery, creates a new device object and passes it to
+`new_device_func` again. Nothing is sent to the bus. It returns whether a device
+was forgotten.
+
+Settings that the last `configure()` did not include (a removed area or
+channel, or one found by autodiscovery) are forgotten with the device, so a
+later `configure()` does not bring it back. A preset or channel that a room
+switch or time cover still uses is not forgotten; forget the room switch or
+time cover first.
+
 ## Releasing
 
 Releases are published to [PyPI](https://pypi.org/project/dynalite-devices/)

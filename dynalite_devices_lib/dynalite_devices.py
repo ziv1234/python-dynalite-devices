@@ -137,6 +137,9 @@ class DynaliteDevices:
         self._added_temperature_panels: Dict[
             PanelKey, DynalitePanelTemperatureDevice
         ] = {}
+        # presets and channels of each area in the last configure(), without
+        # the ones kept from older configs or found by autodiscovery
+        self._configured_items: Dict[int, Dict[str, Set[int]]] = {}
         self._temperature_poller = DynalitePanelTemperaturePoller()
 
     async def async_setup(self) -> bool:
@@ -166,6 +169,13 @@ class DynaliteDevices:
         # keep the old values in case of a reconfigure, for auto discovery
         old_area = self._area
         self._area = configurator.area
+        self._configured_items = {
+            area: {
+                CONF_PRESET: set(area_config[CONF_PRESET]),
+                CONF_CHANNEL: set(area_config[CONF_CHANNEL]),
+            }
+            for area, area_config in self._area.items()
+        }
         for area in old_area:
             if area not in self._area:
                 self._area[area] = old_area[area]
@@ -268,15 +278,98 @@ class DynaliteDevices:
             )
             self._added_temperature_panels[key] = new_device
             self.register_new_device(new_device)
-        self._temperature_poller.set_panels(
-            [
-                self._added_temperature_panels[key]
-                for key in sorted(self._temperature_panels)
-            ]
-        )
+        self._temperature_poller.set_panels(self._polled_temperature_panels())
         # panels that are no longer configured become unavailable
         for key in old_keys - set(self._temperature_panels):
-            self.update_device(self._added_temperature_panels[key])
+            if key in self._added_temperature_panels:
+                self.update_device(self._added_temperature_panels[key])
+
+    def _polled_temperature_panels(self) -> List[DynalitePanelTemperatureDevice]:
+        """Return the devices of the configured panels, in a stable order."""
+        return [
+            self._added_temperature_panels[key]
+            for key in sorted(self._temperature_panels)
+            if key in self._added_temperature_panels
+        ]
+
+    def forget_device(self, unique_id: str) -> bool:
+        """Forget a device, so that it is created and announced again later.
+
+        This is for an application that deleted the device on its side. The
+        device is dropped from the library, and the next configure() that
+        includes it, or autodiscovery, creates a new device object and passes
+        it to new_device_func. Nothing is sent to the bus.
+
+        Settings that the last configure() did not include, i.e. those of an
+        area or item that is no longer configured, or that was found by
+        autodiscovery, are forgotten with the device. So a later configure()
+        does not bring it back, and bus traffic for it is handled like for any
+        unknown device.
+
+        A preset or channel that a room switch or time cover still uses is not
+        forgotten; forget the room switch or time cover first.
+
+        Return whether a device was forgotten.
+        """
+        for conf, table in (
+            (CONF_PRESET, self._added_presets),
+            (CONF_CHANNEL, self._added_channels),
+        ):
+            for area, area_devices in table.items():
+                for item, device in area_devices.items():
+                    if device.unique_id == unique_id:
+                        return self._forget_area_item(conf, table, area, item)
+        for template, templates in (
+            (CONF_ROOM, self._added_room_switches),
+            (CONF_TIME_COVER, self._added_time_covers),
+        ):
+            for area, device in templates.items():
+                if device.unique_id == unique_id:
+                    self._forget_template(template, templates, area)
+                    return True
+        for key, panel in self._added_temperature_panels.items():
+            if panel.unique_id == unique_id:
+                del self._added_temperature_panels[key]
+                if key in self._temperature_panels:
+                    self._temperature_poller.set_panels(
+                        self._polled_temperature_panels()
+                    )
+                return True
+        return False
+
+    def _forget_area_item(
+        self, conf: str, table: Dict[int, Any], area: int, item: int
+    ) -> bool:
+        """Forget a preset or channel device, unless a template device uses it."""
+        device = table[area][item]
+        for templates in (self._added_room_switches, self._added_time_covers):
+            template_device = templates.get(area)
+            if template_device is not None and template_device.has_device(device):
+                LOGGER.debug(
+                    "Not forgetting %s - used by %s",
+                    device.unique_id,
+                    template_device.unique_id,
+                )
+                return False
+        del table[area][item]
+        if not table[area]:
+            del table[area]
+        if item not in self._configured_items.get(area, {}).get(conf, set()):
+            self._area.get(area, {}).get(conf, {}).pop(item, None)
+        return True
+
+    def _forget_template(
+        self, template: str, templates: Dict[int, Any], area: int
+    ) -> None:
+        """Forget a room switch or time cover and detach it from its devices."""
+        device = templates.pop(area)
+        device.release_devices()
+        area_config = self._area.get(area, {})
+        if (
+            area not in self._configured_items
+            and area_config.get(CONF_TEMPLATE) == template
+        ):
+            del area_config[CONF_TEMPLATE]
 
     def register_new_device(self, device: DynaliteBaseDevice) -> None:
         """Register a new device and group all the ones prior to CONFIGURED event together."""
@@ -503,11 +596,14 @@ class DynaliteDevices:
             or panel_config[CONF_STATE_TYPE] != event.data[CONF_STATE_TYPE]
         ):
             return
+        device = self._added_temperature_panels.get(key)
+        if device is None:  # forgotten until the next configure()
+            return
         temperature = decode_temperature(*event.data[CONF_STATE_VALUE])
         if temperature is None:
             LOGGER.debug("Invalid temperature reply - data=%s", event.data)
             return
-        self._added_temperature_panels[key].update_temperature(temperature)
+        device.update_temperature(temperature)
 
     def add_timer_listener(self, callback_func: Callable[[], None]) -> None:
         """Add a listener to the timer and start if needed."""
