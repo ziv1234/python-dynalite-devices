@@ -251,10 +251,12 @@ async def test_reply_decoding(mock_gateway, no_polling):
     await receive(reply_msg(26, 0x15, 0x2B, device_code=0x80), False)
     # a request (not a reply) for the panel
     await receive(request_packet(26).raw_msg, False)
-    # bad checksum
+    # bad checksum, so not a packet at all
     msg = reply_msg(26, 0x15, 0x2B)
     msg[7] = (msg[7] + 1) & 0xFF
-    await receive(msg, False)
+    await mock_gateway.receive_message(bytearray(msg))
+    await mock_gateway.check_notifications([])
+    await mock_gateway.check_updates([])
     assert device.temperature == -2.05
     assert device.available
     await mock_gateway.check_writes([])

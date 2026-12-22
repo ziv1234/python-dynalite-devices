@@ -12,6 +12,25 @@ import json
 
 from .opcodes import DeviceOpcodeType, OpcodeType, SyncType
 
+DYNET2_SYNC = 0xAC
+
+
+def dynet2_length(length_byte: int) -> int:
+    """Return the length of a DyNet 2 frame, given its second byte."""
+    return (length_byte + 1) * 4
+
+
+def dynet2_checksum(data: list[int]) -> list[int]:
+    """Return the two checksum bytes that end a DyNet 2 frame.
+
+    It is a Fletcher-16 checksum modulo 256 of everything before them.
+    """
+    low = high = 0
+    for byte in data:
+        low = (low + byte) & 0xFF
+        high = (high + low) & 0xFF
+    return [high, low]
+
 
 class PacketError(Exception):
     """Class for Dynet packet errors."""
