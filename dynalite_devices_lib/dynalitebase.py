@@ -1,7 +1,8 @@
 """Support for the Dynalite devices."""
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Callable, Dict, List
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from .const import CONF_CHANNEL
 
@@ -16,7 +17,7 @@ class DynaliteBaseDevice(ABC):
         """Initialize the device."""
         self._area = area
         self._bridge = bridge
-        self._listeners: List[Callable[[DynaliteBaseDevice, bool], None]] = []
+        self._listeners: list[Callable[[DynaliteBaseDevice, bool], None]] = []
         self._hidden = hidden
 
     @property
@@ -104,7 +105,7 @@ class DynaliteMultiDevice(DynaliteBaseDevice):
         self, num_devices: int, area: int, bridge: "DynaliteDevices", hidden: bool
     ) -> None:
         """Initialize the device."""
-        self._devices: Dict[int, DynaliteBaseDevice] = {}
+        self._devices: dict[int, DynaliteBaseDevice] = {}
         super().__init__(area, bridge, hidden)
 
     @property

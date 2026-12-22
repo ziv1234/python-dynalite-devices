@@ -9,7 +9,6 @@ Library to handle Dynet networks.
 """
 
 import json
-from typing import List, Optional
 
 from .opcodes import DeviceOpcodeType, OpcodeType, SyncType
 
@@ -28,10 +27,10 @@ class DynetPacket:
 
     def __init__(
         self,
-        msg: Optional[List[int]] = None,
+        msg: list[int] | None = None,
         area: int = -1,
         command: int = -1,
-        data: Optional[List[int]] = None,
+        data: list[int] | None = None,
     ) -> None:
         """Initialize the packet."""
         # Either msg is defined or area/command/data, but not both
@@ -41,7 +40,7 @@ class DynetPacket:
             self.area = area
             self.command = command
             self.data = data
-            self._msg: List[int] = [
+            self._msg: list[int] = [
                 SyncType.LOGICAL.value,
                 area,
                 data[0],
@@ -76,7 +75,7 @@ class DynetPacket:
                 )
 
     @property
-    def opcode_type(self) -> Optional[str]:
+    def opcode_type(self) -> str | None:
         """Return the alphabetic representation of the opcode if known or None."""
         if OpcodeType.has_value(self.command):
             return OpcodeType(self.command).name
@@ -88,7 +87,7 @@ class DynetPacket:
         return self._msg[0] == SyncType.DEVICE.value
 
     @property
-    def raw_msg(self) -> List[int]:
+    def raw_msg(self) -> list[int]:
         """Return the raw message as a list of integers."""
         return self._msg
 
@@ -98,7 +97,7 @@ class DynetPacket:
         return bytearray(self._msg)
 
     @staticmethod
-    def calc_sum(msg: List[int]) -> int:
+    def calc_sum(msg: list[int]) -> int:
         """Calculate the checksum."""
         msg = msg[:7]
         return -(sum(msg) % 256) & 0xFF
