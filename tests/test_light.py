@@ -146,6 +146,49 @@ async def test_light_to_preset(mock_gateway):
 
 
 @pytest.mark.asyncio
+async def test_all_channels_to_preset(mock_gateway):
+    """Test fading all the channels of an area to a preset."""
+    devices = mock_gateway.configure_dyn_dev(
+        {
+            dyn_const.CONF_ACTIVE: False,
+            dyn_const.CONF_AREA: {
+                "1": {
+                    dyn_const.CONF_NO_DEFAULT: True,
+                    dyn_const.CONF_CHANNEL: {"1": {}, "2": {}},
+                    dyn_const.CONF_PRESET: {"2": {dyn_const.CONF_LEVEL: 0.2}},
+                },
+                "2": {
+                    dyn_const.CONF_NO_DEFAULT: True,
+                    dyn_const.CONF_CHANNEL: {"1": {}},
+                },
+            },
+        },
+        4,
+    )
+    lights = [device for device in devices if device.category == "light"]
+    assert await mock_gateway.async_setup_dyn_dev()
+    await mock_gateway.check_single_update(None)
+    # Channel 256 is sent as 0xFF, which means all channels
+    packet = DynetPacket.fade_area_channel_preset_packet(1, 256, 2, 0.0)
+    await mock_gateway.receive(packet)
+    await mock_gateway.check_updates(
+        [light for light in lights if light.unique_id.startswith("dynalite_area_1_")]
+    )
+    await mock_gateway.check_notifications([packet_notification(packet.raw_msg)])
+    assert {light.unique_id: light.brightness for light in lights} == {
+        "dynalite_area_1_channel_1": 51,
+        "dynalite_area_1_channel_2": 51,
+        "dynalite_area_2_channel_1": 0,
+    }
+    # An area or preset we know nothing about changes nothing
+    for area, preset in ((3, 2), (1, 7)):
+        packet = DynetPacket.fade_area_channel_preset_packet(area, 256, preset, 0.0)
+        await mock_gateway.receive(packet)
+        await mock_gateway.check_updates([])
+        await mock_gateway.check_notifications([packet_notification(packet.raw_msg)])
+
+
+@pytest.mark.asyncio
 async def test_light_init(mock_gateway):
     """Test a Dynalite light getting initial value."""
     [device, _, _] = mock_gateway.configure_dyn_dev(

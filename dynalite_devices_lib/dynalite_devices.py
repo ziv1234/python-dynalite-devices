@@ -577,15 +577,16 @@ class DynaliteDevices:
                     self.update_device(channel_to_set)
         else:
             assert action == CONF_ACTION_PRESET
-            assert channel  # XXX - not handling for all channels
-            area_config = self._area[area]
-            area_preset = area_config.get(CONF_PRESET, {})
             preset_num = event.data[CONF_PRESET]
+            area_preset = self._area.get(area, {}).get(CONF_PRESET, {})
             target_level = area_preset.get(preset_num, {}).get(CONF_LEVEL, -1)
             if target_level != -1:
-                channel_to_set = self._added_channels[area][channel]
-                channel_to_set.update_level(target_level, target_level)
-                self.update_device(channel_to_set)
+                area_channels = self._added_channels.get(area, {})
+                # without a channel, it is for all the channels in the area
+                for cur_channel in [channel] if channel else area_channels:
+                    channel_to_set = area_channels[cur_channel]
+                    channel_to_set.update_level(target_level, target_level)
+                    self.update_device(channel_to_set)
 
     def handle_physical_state(self, event: DynetEvent) -> None:
         """Update a panel temperature from a physical state reply."""
