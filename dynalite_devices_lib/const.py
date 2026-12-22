@@ -101,6 +101,8 @@ KEEPALIVE_INTERVAL = 10  # seconds between keepalive probes
 KEEPALIVE_COUNT = 3  # unanswered probes before the connection is dropped
 UNACKED_TIMEOUT = 60  # seconds sent data may go unacknowledged before that
 QUEUED_PACKET_TIMEOUT = 10  # seconds a queued packet may wait out a disconnect
+DYNET2_MAX_LENGTH = 128  # bytes, the longest frame devices say they send
+DYNET2_FRAME_TIMEOUT = 0.5  # seconds to wait for the rest of a DyNet 2 frame
 MESSAGE_DELAY = 0.2  # seconds between sending
 
 # Panel temperature polling: one request at a time, round-robin over the panels

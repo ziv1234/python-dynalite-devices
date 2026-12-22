@@ -10,6 +10,7 @@ Manage a Dynalite connection.
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import logging
 import socket
 import time
 
@@ -22,6 +23,8 @@ from .const import (
     CONF_TRGT_LEVEL,
     CONNECTION_RETRY_DELAY,
     CONNECTION_TIMEOUT,
+    DYNET2_FRAME_TIMEOUT,
+    DYNET2_MAX_LENGTH,
     EVENT_CHANNEL,
     EVENT_CONNECTED,
     EVENT_DISCONNECTED,
@@ -35,7 +38,13 @@ from .const import (
     QUEUED_PACKET_TIMEOUT,
     UNACKED_TIMEOUT,
 )
-from .dynet import DynetPacket, PacketError
+from .dynet import (
+    DYNET2_SYNC,
+    DynetPacket,
+    PacketError,
+    dynet2_checksum,
+    dynet2_length,
+)
 from .event import DynetEvent
 from .inbound import DynetInbound
 from .opcodes import SyncType
@@ -57,6 +66,8 @@ class Dynalite:
         self._writer: asyncio.StreamWriter | None = None
         self._resetting = False
         self._reader_future: Awaitable[None] | None = None
+        # Set while waiting for the rest of a DyNet 2 frame
+        self._dynet2_wait: asyncio.TimerHandle | None = None
 
     async def connect_internal(self, host: str, port: int) -> bool:
         """Create the actual connection to Dynet."""
@@ -134,6 +145,7 @@ class Dynalite:
             except OSError as err:
                 LOGGER.debug("Error reading from Dynet (%s)", err)
             # we got disconnected or EOF
+            self._cancel_dynet2_wait()
             if self._writer:
                 self._writer.close()
             if self._resetting:
@@ -213,58 +225,90 @@ class Dynalite:
         packet = DynetPacket.request_physical_state_packet(device_code, box, state_type)
         self.write(packet)
 
+    def _broadcast_packet(self, msg: list[int]) -> None:
+        """Pass on a raw packet."""
+        self.broadcast(DynetEvent(event_type=EVENT_PACKET, data={EVENT_PACKET: msg}))
+
+    def _skip_byte(self) -> None:
+        """Drop the first byte in the buffer, which doesn't start a packet."""
+        LOGGER.debug(
+            "Unable to process packet %s - moving one byte forward",
+            ":".join(f"{c:02x}" for c in self._in_buffer[:8]),
+        )
+        del self._in_buffer[0]
+
+    def _wait_for_dynet2_frame(self) -> None:
+        """Wait for the rest of a DyNet 2 frame, but not for long.
+
+        A stray 0xAC looks like the start of a frame. On a quiet bus the bytes
+        it claims may not arrive for a long time, and any packet behind it,
+        such as a button press, would be held up until they do.
+        """
+        if self._dynet2_wait is None:
+            assert self._loop
+            self._dynet2_wait = self._loop.call_later(
+                DYNET2_FRAME_TIMEOUT, self._dynet2_wait_expired
+            )
+
+    def _cancel_dynet2_wait(self) -> None:
+        """Stop waiting for the rest of a DyNet 2 frame."""
+        if self._dynet2_wait is not None:
+            self._dynet2_wait.cancel()
+            self._dynet2_wait = None
+
+    def _dynet2_wait_expired(self) -> None:
+        """Treat an unfinished DyNet 2 frame as noise and carry on after it."""
+        self._dynet2_wait = None
+        self._skip_byte()
+        self.receive()
+
     def next_packet(self) -> DynetPacket | None:
-        """Get a valid packet from in_buffer."""
+        """Get a valid packet from in_buffer.
+
+        Bytes that don't start a packet with a valid checksum are skipped one
+        at a time, so noise can't hide the packet after it. DyNet 2 frames are
+        stepped over whole, so their contents can't be mistaken for packets.
+        """
         packet = None
         while len(self._in_buffer) >= 8 and packet is None:
             first_byte = self._in_buffer[0]
-            if SyncType.has_value(first_byte):
-                if first_byte == SyncType.DEBUG_MSG.value:
-                    bytemsg = "".join(chr(c) for c in self._in_buffer[1:7])
-                    LOGGER.debug("Dynet DEBUG message %s", bytemsg)
-                    self.broadcast(
-                        DynetEvent(
-                            event_type=EVENT_PACKET,
-                            data={EVENT_PACKET: self._in_buffer[:8]},
-                        )
+            if first_byte == DYNET2_SYNC:
+                length = dynet2_length(self._in_buffer[1])
+                if length <= DYNET2_MAX_LENGTH:
+                    if len(self._in_buffer) < length:
+                        self._wait_for_dynet2_frame()
+                        return None
+                    self._cancel_dynet2_wait()
+                    frame = self._in_buffer[:length]
+                    if frame[-2:] == dynet2_checksum(frame[:-2]):
+                        LOGGER.debug("Ignoring DyNet 2 frame: %s", frame)
+                        del self._in_buffer[:length]
+                        continue
+            elif first_byte == SyncType.DEBUG_MSG.value:
+                debug_msg = self._in_buffer[:8]
+                if debug_msg[7] == DynetPacket.calc_sum(debug_msg):
+                    LOGGER.debug(
+                        "Dynet DEBUG message %s",
+                        "".join(chr(c) for c in debug_msg[1:7]),
                     )
-                    self._in_buffer = self._in_buffer[8:]
+                    self._broadcast_packet(debug_msg)
+                    del self._in_buffer[:8]
                     continue
-                if first_byte == SyncType.DEVICE.value:
-                    # Always passed on as a raw packet. Only decoded further
-                    # when the checksum is valid
-                    device_msg = self._in_buffer[:8]
-                    self.broadcast(
-                        DynetEvent(
-                            event_type=EVENT_PACKET,
-                            data={EVENT_PACKET: device_msg},
-                        )
-                    )
-                    self._in_buffer = self._in_buffer[8:]
-                    try:
-                        packet = DynetPacket(msg=device_msg)
-                    except PacketError as err:
-                        LOGGER.debug("Not handling Dynet DEVICE message (%s)", err)
-                    continue
-                assert first_byte == SyncType.LOGICAL.value
+            elif SyncType.has_value(first_byte):
                 try:
                     packet = DynetPacket(msg=self._in_buffer[:8])
                 except PacketError as err:
-                    LOGGER.warning(err)
-                    packet = None
+                    level = (
+                        logging.WARNING
+                        if first_byte == SyncType.LOGICAL.value
+                        else logging.DEBUG
+                    )
+                    LOGGER.log(level, "%s", err)
             if packet is None:
-                hex_string = ":".join(f"{c:02x}" for c in self._in_buffer[:8])
-                LOGGER.debug(
-                    "Unable to process packet %s - moving one byte forward", hex_string
-                )
-                del self._in_buffer[0]
+                self._skip_byte()
                 continue
-            self.broadcast(
-                DynetEvent(
-                    event_type=EVENT_PACKET, data={EVENT_PACKET: self._in_buffer[:8]}
-                )
-            )
-            self._in_buffer = self._in_buffer[8:]
+            self._broadcast_packet(self._in_buffer[:8])
+            del self._in_buffer[:8]
         return packet
 
     @staticmethod

@@ -6,9 +6,10 @@ import socket
 from unittest.mock import Mock, patch
 
 import pytest
+import pytest_asyncio
 
 import dynalite_devices_lib.const as dyn_const
-from dynalite_devices_lib.dynet import DynetPacket
+from dynalite_devices_lib.dynet import DynetPacket, dynet2_checksum
 from dynalite_devices_lib.opcodes import SyncType
 
 from .common import packet_notification, preset_notification
@@ -172,10 +173,10 @@ async def test_dynalite_debug_message(mock_gateway):
     # putting a debug message + a device-on message half-way.
     # will verify that it will first read the debug message and then ignore other
     packet = DynetPacket.set_channel_level_packet(1, 1, 1.0, 0.5)
-    int_message = [SyncType.DEBUG_MSG.value, 64, 65] + packet.raw_msg
-    message = bytearray(int_message)
-    await mock_gateway.receive_message(message)
-    await mock_gateway.check_notifications([packet_notification(int_message[:8])])
+    outer = [SyncType.DEBUG_MSG.value, 64, 65] + packet.raw_msg[:4]
+    outer.append(DynetPacket.calc_sum(outer))
+    await mock_gateway.receive_message(bytes(outer + packet.raw_msg[4:]))
+    await mock_gateway.check_notifications([packet_notification(outer)])
     assert not device.is_on
     await mock_gateway.receive(packet)
     await mock_gateway.check_single_update(device)
@@ -199,10 +200,10 @@ async def test_dynalite_device_message(mock_gateway):
     # putting a device message + a device-on message half-way.
     # will verify that it will first read the device message and then ignore other
     packet = DynetPacket.set_channel_level_packet(1, 1, 1.0, 0.5)
-    int_message = [SyncType.DEVICE.value, 65, 66] + packet.raw_msg
-    message = bytearray(int_message)
-    await mock_gateway.receive_message(message)
-    await mock_gateway.check_notifications([packet_notification(int_message[:8])])
+    outer = [SyncType.DEVICE.value, 65, 66] + packet.raw_msg[:4]
+    outer.append(DynetPacket.calc_sum(outer))
+    await mock_gateway.receive_message(bytes(outer + packet.raw_msg[4:]))
+    await mock_gateway.check_notifications([packet_notification(outer)])
     assert not device.is_on
     await mock_gateway.receive(packet)
     await mock_gateway.check_single_update(device)
@@ -577,3 +578,112 @@ async def test_dynalite_reconnect_discards_partial_packet(mock_gateway):
     await mock_gateway.check_notifications(
         [packet_notification(packet_to_send.raw_msg), preset_notification(1, 1)]
     )
+
+
+# Captured from a real gateway: a frame it sends to every new connection
+DYNET2_FRAME = bytes.fromhex("ac0482dc005aaa5555000c0000000000000043c8")
+
+
+@pytest_asyncio.fixture
+async def preset_device(mock_gateway):
+    """Set up a connection with one preset."""
+    [device] = mock_gateway.configure_dyn_dev(
+        {
+            dyn_const.CONF_ACTIVE: False,
+            dyn_const.CONF_AREA: {
+                "1": {
+                    dyn_const.CONF_NO_DEFAULT: True,
+                    dyn_const.CONF_PRESET: {"1": {}},
+                }
+            },
+        }
+    )
+    assert await mock_gateway.async_setup_dyn_dev()
+    await mock_gateway.check_single_update(None)
+    return device
+
+
+async def check_only_preset(mock_gateway, device):
+    """Check that the preset packet, and nothing else, was received."""
+    packet = DynetPacket.report_area_preset_packet(1, 1)
+    await mock_gateway.check_single_update(device)
+    await mock_gateway.check_notifications(
+        [packet_notification(packet.raw_msg), preset_notification(1, 1)]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sync", [SyncType.DEVICE, SyncType.DEBUG_MSG])
+async def test_dynalite_bad_checksum_does_not_hide_packet(
+    mock_gateway, preset_device, sync
+):
+    """Test noise that starts with a sync byte is not taken for a packet."""
+    packet = DynetPacket.report_area_preset_packet(1, 1)
+    await mock_gateway.receive_message(bytes([sync.value, 1, 2]) + packet.msg)
+    await check_only_preset(mock_gateway, preset_device)
+
+
+def dynet2_frame(body):
+    """Build a DyNet 2 frame around a body, which must fill it."""
+    frame = [0xAC, (len(body) + 4) // 4 - 1, *body]
+    return bytes(frame + dynet2_checksum(frame))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "frame",
+    [
+        pytest.param(DYNET2_FRAME, id="captured"),
+        # A memory read can hold bytes that happen to make a valid packet
+        pytest.param(
+            dynet2_frame(bytes.fromhex("1c006f0000005e17") * 2), id="holds-packet"
+        ),
+        pytest.param(dynet2_frame(bytes(124)), id="longest"),
+    ],
+)
+@pytest.mark.parametrize("split", [False, True])
+async def test_dynalite_dynet2_frame_skipped(mock_gateway, preset_device, frame, split):
+    """Test a DyNet 2 frame is stepped over whole, also when it is split."""
+    message = frame + DynetPacket.report_area_preset_packet(1, 1).msg
+    for part in (message[:9], message[9:]) if split else (message,):
+        await mock_gateway.receive_message(part)
+    await check_only_preset(mock_gateway, preset_device)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "noise",
+    [
+        pytest.param(DYNET2_FRAME[:-1] + b"\x00", id="bad-checksum"),
+        pytest.param(b"\xac\xff", id="too-long"),
+    ],
+)
+async def test_dynalite_dynet2_noise(mock_gateway, preset_device, noise):
+    """Test a 0xAC that starts no frame doesn't hold up the next packet."""
+    packet = DynetPacket.report_area_preset_packet(1, 1)
+    await mock_gateway.receive_message(noise + packet.msg)
+    await check_only_preset(mock_gateway, preset_device)
+
+
+@pytest.mark.asyncio
+async def test_dynalite_dynet2_wait_expires(mock_gateway, preset_device):
+    """Test a packet behind a stray 0xAC is only held up for a moment."""
+    packet = DynetPacket.report_area_preset_packet(1, 1)
+    with patch("dynalite_devices_lib.dynalite.DYNET2_FRAME_TIMEOUT", 0.1):
+        # The packet's first byte reads as the length of a 116-byte frame
+        await mock_gateway.receive_message(b"\xac" + packet.msg)
+    await mock_gateway.check_updates([])
+    await asyncio.sleep(0.1)
+    await check_only_preset(mock_gateway, preset_device)
+
+
+@pytest.mark.asyncio
+async def test_dynalite_dynet2_wait_cancelled_on_disconnect(
+    mock_gateway, preset_device
+):
+    """Test an unfinished DyNet 2 frame leaves no timer behind."""
+    await mock_gateway.receive_message(DYNET2_FRAME[:10])
+    dynalite = mock_gateway.dyn_dev._dynalite
+    assert dynalite._dynet2_wait is not None
+    await mock_gateway.dyn_dev.async_reset()
+    assert dynalite._dynet2_wait is None
