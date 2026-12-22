@@ -9,9 +9,9 @@ Manage a Dynalite connection.
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import socket
 import time
-from typing import Awaitable, Callable, List, Optional, Tuple
 
 from .const import (
     CONF_ACTION,
@@ -46,17 +46,17 @@ class Dynalite:
 
     def __init__(self, broadcast_func: Callable[[DynetEvent], None]) -> None:
         """Initialize the class."""
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._broadcast_func = broadcast_func
-        self._in_buffer: List[int] = []
+        self._in_buffer: list[int] = []
         # Packets waiting to be sent, with the monotonic time they were queued
-        self._out_buffer: List[Tuple[DynetPacket, float]] = []
+        self._out_buffer: list[tuple[DynetPacket, float]] = []
         self._last_sent = 0.0
         self._message_delay = MESSAGE_DELAY  # public for testing
-        self._reader: Optional[asyncio.StreamReader] = None
-        self._writer: Optional[asyncio.StreamWriter] = None
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
         self._resetting = False
-        self._reader_future: Optional[Awaitable[None]] = None
+        self._reader_future: Awaitable[None] | None = None
 
     async def connect_internal(self, host: str, port: int) -> bool:
         """Create the actual connection to Dynet."""
@@ -66,7 +66,7 @@ class Dynalite:
             )
             self._enable_keepalive()
             return True
-        except (ValueError, OSError, asyncio.TimeoutError) as err:
+        except (TimeoutError, ValueError, OSError) as err:
             LOGGER.warning("Could not connect to Dynet (%s)", err)
             return False
 
@@ -213,7 +213,7 @@ class Dynalite:
         packet = DynetPacket.request_physical_state_packet(device_code, box, state_type)
         self.write(packet)
 
-    def next_packet(self) -> Optional[DynetPacket]:
+    def next_packet(self) -> DynetPacket | None:
         """Get a valid packet from in_buffer."""
         packet = None
         while len(self._in_buffer) >= 8 and packet is None:
@@ -253,7 +253,7 @@ class Dynalite:
                     LOGGER.warning(err)
                     packet = None
             if packet is None:
-                hex_string = ":".join("{:02x}".format(c) for c in self._in_buffer[:8])
+                hex_string = ":".join(f"{c:02x}" for c in self._in_buffer[:8])
                 LOGGER.debug(
                     "Unable to process packet %s - moving one byte forward", hex_string
                 )
@@ -268,7 +268,7 @@ class Dynalite:
         return packet
 
     @staticmethod
-    def event_from_packet(packet: DynetPacket) -> Optional[DynetEvent]:
+    def event_from_packet(packet: DynetPacket) -> DynetEvent | None:
         """Create an event from a valid packet."""
         if packet.is_device_packet:
             device_event = DynetInbound.device_packet(packet)
@@ -285,7 +285,7 @@ class Dynalite:
             LOGGER.debug("Unhandled Dynet Inbound: %s", packet)
         return None
 
-    def receive(self, data: Optional[bytes] = None) -> None:
+    def receive(self, data: bytes | None = None) -> None:
         """Handle data that was received."""
         if data is not None:
             for byte in data:
@@ -327,7 +327,7 @@ class Dynalite:
             )
         self._out_buffer = fresh
 
-    def write(self, new_packet: Optional[DynetPacket] = None) -> None:
+    def write(self, new_packet: DynetPacket | None = None) -> None:
         """Write a packet or trigger write loop."""
         if new_packet is not None:
             self._out_buffer.append((new_packet, time.monotonic()))

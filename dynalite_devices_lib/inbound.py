@@ -8,8 +8,6 @@ Class that handles inbound requests on the Dynet network and fires events.
 @ Notes:        Requires a RS485 to IP gateway (Do not use the Dynalite one - use something cheaper)
 """
 
-from typing import Optional
-
 from .const import (
     CONF_ACT_LEVEL,
     CONF_ACTION,
@@ -43,7 +41,7 @@ class DynetInbound:
         pass
 
     @staticmethod
-    def device_packet(packet: DynetPacket) -> Optional[DynetEvent]:
+    def device_packet(packet: DynetPacket) -> DynetEvent | None:
         """Handle a DEVICE (0x5C) packet, or return None if it is not handled."""
         device_code, box, opcode, state_type, value_1, value_2 = packet.raw_msg[1:7]
         if opcode == DeviceOpcodeType.REPLY_PHYSICAL_STATE.value:

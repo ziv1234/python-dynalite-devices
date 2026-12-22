@@ -1,7 +1,8 @@
 """Class to create devices from a Dynalite hub."""
 
 import asyncio
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
+from collections.abc import Callable
+from typing import Any
 
 from .config import DynaliteConfig
 from .const import (
@@ -71,13 +72,13 @@ from .temperature import (
 )
 
 # A temperature panel is identified by its device code and box
-PanelKey = Tuple[int, int]
+PanelKey = tuple[int, int]
 
 
 class DynaliteNotification:
     """A notification from the network that is sent to the application."""
 
-    def __init__(self, notification: str, data: Dict[str, Any]):
+    def __init__(self, notification: str, data: dict[str, Any]):
         """Create a notification."""
         self.notification = notification
         self.data = data
@@ -102,8 +103,8 @@ class DynaliteDevices:
 
     def __init__(
         self,
-        new_device_func: Callable[[List[DynaliteBaseDevice]], None],
-        update_device_func: Callable[[Optional[DynaliteBaseDevice]], None],
+        new_device_func: Callable[[list[DynaliteBaseDevice]], None],
+        update_device_func: Callable[[DynaliteBaseDevice | None], None],
         notification_func: Callable[[DynaliteNotification], None],
     ) -> None:
         """Initialize the system."""
@@ -115,31 +116,31 @@ class DynaliteDevices:
         self._default_query_channel = 0
         self._active = ""
         self._auto_discover = None
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._new_device_func = new_device_func
         self._update_device_func = update_device_func
         self._notification_func = notification_func
         self._configured = False
         self.connected = False  # public
         self._was_disconnected = False
-        self._added_presets: Dict[int, Any] = {}
-        self._added_channels: Dict[int, Any] = {}
-        self._added_room_switches: Dict[int, Any] = {}
-        self._added_time_covers: Dict[int, Any] = {}
-        self._waiting_devices: List[DynaliteBaseDevice] = []
+        self._added_presets: dict[int, Any] = {}
+        self._added_channels: dict[int, Any] = {}
+        self._added_room_switches: dict[int, Any] = {}
+        self._added_time_covers: dict[int, Any] = {}
+        self._waiting_devices: list[DynaliteBaseDevice] = []
         self._timer_active = False
-        self._timer_callbacks: Set[Callable[[], None]] = set()
-        self._area: Dict[int, Any] = {}
+        self._timer_callbacks: set[Callable[[], None]] = set()
+        self._area: dict[int, Any] = {}
         self._dynalite = Dynalite(broadcast_func=self.handle_event)
         self._resetting = False
-        self._default_presets: Dict[int, Any] = {}
-        self._temperature_panels: Dict[PanelKey, Dict[str, Any]] = {}
-        self._added_temperature_panels: Dict[
+        self._default_presets: dict[int, Any] = {}
+        self._temperature_panels: dict[PanelKey, dict[str, Any]] = {}
+        self._added_temperature_panels: dict[
             PanelKey, DynalitePanelTemperatureDevice
         ] = {}
         # presets and channels of each area in the last configure(), without
         # the ones kept from older configs or found by autodiscovery
-        self._configured_items: Dict[int, Dict[str, Set[int]]] = {}
+        self._configured_items: dict[int, dict[str, set[int]]] = {}
         self._temperature_poller = DynalitePanelTemperaturePoller()
 
     async def async_setup(self) -> bool:
@@ -152,7 +153,7 @@ class DynaliteDevices:
         self.connected = await self._dynalite.connect(self._host, self._port)
         return self.connected
 
-    def configure(self, config: Dict[str, Any]) -> None:
+    def configure(self, config: dict[str, Any]) -> None:
         """Configure a Dynalite bridge."""
         LOGGER.debug("bridge async_configure - %s", config)
         self._configured = False
@@ -258,7 +259,7 @@ class DynaliteDevices:
                 self.register_new_device(new_device)
 
     def register_temperature_panels(
-        self, temperature_panels: Dict[int, Dict[str, Any]]
+        self, temperature_panels: dict[int, dict[str, Any]]
     ) -> None:
         """Register the panel temperature sensors and set which ones are polled."""
         old_keys = set(self._temperature_panels)
@@ -284,7 +285,7 @@ class DynaliteDevices:
             if key in self._added_temperature_panels:
                 self.update_device(self._added_temperature_panels[key])
 
-    def _polled_temperature_panels(self) -> List[DynalitePanelTemperatureDevice]:
+    def _polled_temperature_panels(self) -> list[DynalitePanelTemperatureDevice]:
         """Return the devices of the configured panels, in a stable order."""
         return [
             self._added_temperature_panels[key]
@@ -338,7 +339,7 @@ class DynaliteDevices:
         return False
 
     def _forget_area_item(
-        self, conf: str, table: Dict[int, Any], area: int, item: int
+        self, conf: str, table: dict[int, Any], area: int, item: int
     ) -> bool:
         """Forget a preset or channel device, unless a template device uses it."""
         device = table[area][item]
@@ -359,7 +360,7 @@ class DynaliteDevices:
         return True
 
     def _forget_template(
-        self, template: str, templates: Dict[int, Any], area: int
+        self, template: str, templates: dict[int, Any], area: int
     ) -> None:
         """Forget a room switch or time cover and detach it from its devices."""
         device = templates.pop(area)
@@ -380,7 +381,7 @@ class DynaliteDevices:
             else:  # send all the devices together when configured
                 self._waiting_devices.append(device)
 
-    def available(self, conf: str, area: int, item_num: Union[int, str]) -> bool:
+    def available(self, conf: str, area: int, item_num: int | str) -> bool:
         """Return whether a device on the bridge is available."""
         if not self.connected:
             return False
@@ -389,7 +390,7 @@ class DynaliteDevices:
         assert conf == CONF_TEMPLATE
         return self._area.get(area, {}).get(CONF_TEMPLATE, "") == item_num
 
-    def update_device(self, device: Optional[DynaliteBaseDevice] = None) -> None:
+    def update_device(self, device: DynaliteBaseDevice | None = None) -> None:
         """Update one or more devices."""
         if device and device.hidden:
             return
@@ -639,7 +640,7 @@ class DynaliteDevices:
         """Select a preset in an area."""
         self._dynalite.select_preset(area, preset, fade)
 
-    def request_area_preset(self, area: int, query_channel: Optional[int]) -> None:
+    def request_area_preset(self, area: int, query_channel: int | None) -> None:
         """Send a request to an area to report the preset."""
         if query_channel is None:
             if area in self._area:

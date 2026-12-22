@@ -1,7 +1,6 @@
 """Constants for the Dynalite component."""
 
 import logging
-from typing import Dict, Union
 
 LOGGER = logging.getLogger(__package__)
 DOMAIN = "dynalite-devices"
@@ -66,7 +65,7 @@ DEFAULT_PANEL_DEVICE_CODE = 0xFD  # Antumbra panels (DACM)
 DEFAULT_PANEL_STATE_TYPE = 0x12  # physical state type of the panel temperature
 DEFAULT_PORT = 12345
 DEFAULT_QUERY_CHANNEL = 1
-DEFAULT_TEMPLATES: Dict[str, Dict[str, Union[str, int]]] = {
+DEFAULT_TEMPLATES: dict[str, dict[str, str | int]] = {
     CONF_ROOM: {CONF_ROOM_ON: "1", CONF_ROOM_OFF: "4"},
     CONF_TRIGGER: {CONF_TRIGGER: "1"},
     CONF_HIDDEN_ENTITY: {},

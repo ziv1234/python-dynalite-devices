@@ -40,7 +40,7 @@ addopts = "--cov=dynalite_devices_lib --cov-report html --cov-branch --log-level
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff.lint]
-select = ["B", "E", "F", "I", "W"]
+select = ["B", "E", "F", "I", "UP", "W"]
 # Line length is left to the formatter.
 ignore = ["E501"]
 

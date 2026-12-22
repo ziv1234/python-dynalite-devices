@@ -1,6 +1,6 @@
 """Configure the areas, presets, and channels."""
 
-from typing import Any, Dict, Union
+from typing import Any
 
 from .const import (
     ACTIVE_INIT,
@@ -62,7 +62,7 @@ TIME_COVER_VALUE_CONFS = [CONF_DEVICE_CLASS, CONF_DURATION, CONF_TILT_TIME]
 class DynaliteConfig:
     """Configure the Dynalite bridge."""
 
-    def __init__(self, config: Dict[str, Any]) -> None:
+    def __init__(self, config: dict[str, Any]) -> None:
         """Configure the Dynalite bridge."""
         # insert the global values
         self.host = config.get(CONF_HOST, "localhost")  # Default value for testing
@@ -83,7 +83,7 @@ class DynaliteConfig:
         )
         # create the templates
         config_templates = config.get(CONF_TEMPLATE, {})
-        templates: Dict[str, Dict[str, Union[str, int]]] = {}
+        templates: dict[str, dict[str, str | int]] = {}
         # for template in DEFAULT_TEMPLATES:
         for template in DEFAULT_TEMPLATES:
             templates[template] = {}
@@ -119,7 +119,7 @@ class DynaliteConfig:
         )
 
     @staticmethod
-    def configure_byte(value: Union[int, str], conf: str) -> int:
+    def configure_byte(value: int | str, conf: str) -> int:
         """Return a byte from an int or a string such as '253' or '0xFD'."""
         if isinstance(value, str) and value.strip().lower().startswith("0x"):
             result = int(value, 16)
@@ -131,8 +131,8 @@ class DynaliteConfig:
 
     @staticmethod
     def configure_temperature_panels(
-        temperature_config: Dict[str, Any],
-    ) -> Dict[int, Dict[str, Union[str, int]]]:
+        temperature_config: dict[str, Any],
+    ) -> dict[int, dict[str, str | int]]:
         """Return the configuration of the panels to read the temperature from.
 
         Panels are a dict of box to panel config, or a list of boxes.
@@ -148,7 +148,7 @@ class DynaliteConfig:
         panels = temperature_config.get(CONF_PANEL, {})
         if not isinstance(panels, dict):
             panels = {box: {} for box in panels}
-        result: Dict[int, Dict[str, Union[str, int]]] = {}
+        result: dict[int, dict[str, str | int]] = {}
         for box_val, panel_config in panels.items():  # box may be a string '26'
             box = DynaliteConfig.configure_byte(box_val, CONF_PANEL)
             panel_config = panel_config or {}
@@ -168,10 +168,10 @@ class DynaliteConfig:
     @staticmethod
     def configure_preset(
         preset: int,
-        preset_config: Dict[str, Union[float, str]],
+        preset_config: dict[str, float | str],
         default_fade: float,
         hidden: bool = False,
-    ) -> Dict[str, Union[str, float, bool]]:
+    ) -> dict[str, str | float | bool]:
         """Return the configuration of a preset."""
         result = {
             CONF_NAME: preset_config.get(CONF_NAME, f"Preset {preset}"),
@@ -186,10 +186,10 @@ class DynaliteConfig:
     @staticmethod
     def configure_channel(
         channel: int,
-        channel_config: Dict[str, Union[float, str]],
+        channel_config: dict[str, float | str],
         default_fade: float,
         hidden: bool = False,
-    ) -> Dict[str, Union[str, float, bool]]:
+    ) -> dict[str, str | float | bool]:
         """Return the configuration of a channel."""
         result = {
             CONF_NAME: channel_config.get(CONF_NAME, f"Channel {channel}"),
@@ -205,12 +205,12 @@ class DynaliteConfig:
     @staticmethod
     def configure_area(
         area: int,
-        area_config: Dict[str, Any],
+        area_config: dict[str, Any],
         default_fade: float,
         default_query_channel: int,
-        templates: Dict[str, Dict[str, Union[str, int]]],
-        default_presets: Dict[int, Any],
-    ) -> Dict[str, Any]:
+        templates: dict[str, dict[str, str | int]],
+        default_presets: dict[int, Any],
+    ) -> dict[str, Any]:
         """Return the configuration of an area."""
         result = {
             CONF_NAME: area_config.get(CONF_NAME, f"Area {area}"),

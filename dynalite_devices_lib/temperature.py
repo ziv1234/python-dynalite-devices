@@ -8,7 +8,7 @@ Bit 7 of <whole> is the sign. Hundredths over 99 make the reply invalid.
 """
 
 import asyncio
-from typing import TYPE_CHECKING, Dict, List, Optional
+from typing import TYPE_CHECKING
 
 from .const import (
     LOGGER,
@@ -22,7 +22,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .dynalite_devices import DynaliteDevices
 
 
-def decode_temperature(whole: int, hundredths: int) -> Optional[float]:
+def decode_temperature(whole: int, hundredths: int) -> float | None:
     """Decode the two value bytes of a temperature reply, or None if invalid."""
     if hundredths > 99:
         return None
@@ -44,7 +44,7 @@ class DynalitePanelTemperatureDevice(DynaliteBaseDevice):
         self._device_code = device_code
         self._box = box
         self._state_type = state_type
-        self._temperature: Optional[float] = None
+        self._temperature: float | None = None
         self._awaiting_reply = False
         self._misses = 0
         self._responding = True
@@ -103,7 +103,7 @@ class DynalitePanelTemperatureDevice(DynaliteBaseDevice):
         )
 
     @property
-    def temperature(self) -> Optional[float]:
+    def temperature(self) -> float | None:
         """Return the last temperature in degrees Celsius, or None if unknown."""
         return self._temperature
 
@@ -160,13 +160,13 @@ class DynalitePanelTemperaturePoller:
 
     def __init__(self) -> None:
         """Initialize the poller."""
-        self._panels: List[DynalitePanelTemperatureDevice] = []
+        self._panels: list[DynalitePanelTemperatureDevice] = []
         self._next_index = 0
-        self._pending: Optional[DynalitePanelTemperatureDevice] = None
-        self._last_request: Optional[float] = None
-        self._last_panel_request: Dict[str, float] = {}
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._handle: Optional[asyncio.TimerHandle] = None
+        self._pending: DynalitePanelTemperatureDevice | None = None
+        self._last_request: float | None = None
+        self._last_panel_request: dict[str, float] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._handle: asyncio.TimerHandle | None = None
 
     @property
     def running(self) -> bool:
@@ -182,7 +182,7 @@ class DynalitePanelTemperaturePoller:
             TEMPERATURE_MIN_REQUEST_GAP, TEMPERATURE_POLL_PERIOD / len(self._panels)
         )
 
-    def set_panels(self, panels: List[DynalitePanelTemperatureDevice]) -> None:
+    def set_panels(self, panels: list[DynalitePanelTemperatureDevice]) -> None:
         """Set the panels to poll, and reschedule if running."""
         self._panels = list(panels)
         if self._panels:
