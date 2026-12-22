@@ -10,7 +10,8 @@ used on many sites nobody here can test on, so compatibility comes first.
 
 ## Merging
 - Open the PR and wait 24 hours. If no maintainer objects, merge. This applies to everything
-  that isn't urgent, fixes included. Only an urgent fix (something broken for users now) can
+  that isn't urgent, fixes included. A PR with at least one maintainer approval and no requested
+  changes can merge without waiting. Only an urgent fix (something broken for users now) can
   merge as soon as CI passes; say why in the PR.
 - Merge with **rebase and merge**, keeping the commits. So each commit must build, pass tests
   and have a clear message; tidy the branch before merging.
