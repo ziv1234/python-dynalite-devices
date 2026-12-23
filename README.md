@@ -32,6 +32,21 @@ seconds between requests and each panel at most once a minute, while connected.
 A panel becomes unavailable after 3 unanswered requests in a row, and available
 again on its next valid reply. Changes are reported through `update_device_func`.
 
+## What a device belongs to
+
+Each device says what it belongs to, so an application can group and name
+devices without parsing `unique_id` or `name`:
+
+| Property | Value |
+|---|---|
+| `parent` | The `Area` or `Panel` (from `dynalite_devices_lib.network`) that the device belongs to |
+| `item_name` | The name within the parent, such as `Channel 3` or `Temperature`. `None` for a room switch or time cover, which stands for its whole area |
+
+An `Area` has a `number` and a `name`. A `Panel` is a physical panel, with a
+`device_code`, `box` and `name`. Devices with the same parent share the same
+object, and its name follows the configuration. `unique_id` and `name` are
+unchanged.
+
 ## Forgetting a device
 
 `DynaliteDevices.forget_device(unique_id)` drops a device from the library, for

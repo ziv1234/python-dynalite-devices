@@ -60,6 +60,7 @@ from .dynalitebase import DynaliteBaseDevice
 from .dynet import DynetPacket
 from .event import DynetEvent
 from .light import DynaliteChannelLightDevice
+from .network import Area, Panel
 from .switch import (
     DynaliteChannelSwitchDevice,
     DynaliteDualPresetSwitchDevice,
@@ -134,6 +135,8 @@ class DynaliteDevices:
         self._dynalite = Dynalite(broadcast_func=self.handle_event)
         self._resetting = False
         self._default_presets: dict[int, Any] = {}
+        self._areas: dict[int, Area] = {}
+        self._panels: dict[PanelKey, Panel] = {}
         self._temperature_panels: dict[PanelKey, dict[str, Any]] = {}
         self._added_temperature_panels: dict[
             PanelKey, DynalitePanelTemperatureDevice
@@ -671,16 +674,32 @@ class DynaliteDevices:
         """
         self._dynalite.write(packet)
 
+    def get_area(self, area: int) -> Area:
+        """Return the object for an area, always the same one."""
+        if area not in self._areas:
+            self._areas[area] = Area(area, self)
+        return self._areas[area]
+
+    def get_panel(self, device_code: int, box: int) -> Panel:
+        """Return the object for a physical panel, always the same one."""
+        key = (device_code, box)
+        if key not in self._panels:
+            self._panels[key] = Panel(device_code, box, self)
+        return self._panels[key]
+
     def get_area_name(self, area: int) -> str:
         """Return the name of an area."""
         return self._area[area][CONF_NAME]
 
     def get_channel_name(self, area: int, channel: int) -> str:
         """Return the name of a channel."""
-        cur_area = self._area.get(area, {})
-        default_area_name = f"Area {area}"
-        default_channel_name = f"Channel {channel}"
-        return f"{cur_area.get(CONF_NAME, default_area_name)} {cur_area.get(CONF_CHANNEL, {}).get(channel, {}).get(CONF_NAME, default_channel_name)}"
+        area_name = self._area.get(area, {}).get(CONF_NAME, f"Area {area}")
+        return f"{area_name} {self.get_channel_item_name(area, channel)}"
+
+    def get_channel_item_name(self, area: int, channel: int) -> str:
+        """Return the name of a channel, without its area."""
+        channels = self._area.get(area, {}).get(CONF_CHANNEL, {})
+        return channels.get(channel, {}).get(CONF_NAME, f"Channel {channel}")
 
     def get_channel_fade(self, area: int, channel: int) -> float:
         """Return the fade of a channel."""
@@ -691,16 +710,16 @@ class DynaliteDevices:
 
     def get_preset_name(self, area: int, preset: int) -> str:
         """Return the name of a preset."""
-        cur_area = self._area.get(area, {})
-        area_name = cur_area.get(CONF_NAME, f"Area {area}")
-        preset_name = (
-            cur_area.get(CONF_PRESET, {})
-            .get(preset, {})
-            .get(CONF_NAME, f"Preset {preset}")
-        )
+        area_name = self._area.get(area, {}).get(CONF_NAME, f"Area {area}")
+        preset_name = self.get_preset_item_name(area, preset)
         if area_name == preset_name:
             return preset_name
         return f"{area_name} {preset_name}"
+
+    def get_preset_item_name(self, area: int, preset: int) -> str:
+        """Return the name of a preset, without its area."""
+        presets = self._area.get(area, {}).get(CONF_PRESET, {})
+        return presets.get(preset, {}).get(CONF_NAME, f"Preset {preset}")
 
     def get_preset_fade(self, area: int, preset: int) -> float:
         """Return the fade of a preset."""

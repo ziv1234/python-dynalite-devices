@@ -17,6 +17,7 @@ from .const import (
     TEMPERATURE_POLL_PERIOD,
 )
 from .dynalitebase import DynaliteBaseDevice
+from .network import Panel
 
 if TYPE_CHECKING:  # pragma: no cover
     from .dynalite_devices import DynaliteDevices
@@ -79,6 +80,16 @@ class DynalitePanelTemperatureDevice(DynaliteBaseDevice):
     def name(self) -> str:
         """Return the name of the panel."""
         return self._bridge.get_temperature_panel_name(self._device_code, self._box)
+
+    @property
+    def item_name(self) -> str:
+        """Return what is measured, without the name of the panel."""
+        return "Temperature"
+
+    @property
+    def parent(self) -> Panel:
+        """Return the panel, as its temperature does not belong to an area."""
+        return self._bridge.get_panel(self._device_code, self._box)
 
     @property
     def area_name(self) -> str:

@@ -82,6 +82,11 @@ class DynalitePresetSwitchDevice(DynaliteBaseDevice):
         return self._bridge.get_preset_name(self._area, self._preset)
 
     @property
+    def item_name(self) -> str:
+        """Return the name of the preset, without its area."""
+        return self._bridge.get_preset_item_name(self._area, self._preset)
+
+    @property
     def category(self) -> str:
         """Return the category of the entity: light, switch, or cover."""
         return "switch"
