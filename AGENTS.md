@@ -13,8 +13,9 @@ used on many sites nobody here can test on, so compatibility comes first.
   that isn't urgent, fixes included. A PR with at least one maintainer approval and no requested
   changes can merge without waiting. Only an urgent fix (something broken for users now) can
   merge as soon as CI passes; say why in the PR.
-- Merge with **rebase and merge**, keeping the commits. So each commit must build, pass tests
-  and have a clear message; tidy the branch before merging.
+- Merge with **squash and merge** (the only method enabled). Each PR lands as one commit, titled
+  by the PR (or by its only commit), so make that a clear sentence. For a multi-step change, use
+  stacked PRs.
 
 ## Compatibility rules
 - Public API stays: `DynetPacket`, `OpcodeType`, `DynaliteDevices.write_packet`, the
