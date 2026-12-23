@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
     from .dynalite_devices import DynaliteDevices
+    from .timed_cover import TimedCover
 
 # What fits in a packet that recalls a preset
 MAX_PRESET = 2048  # 256 banks of 8
@@ -199,6 +200,11 @@ class Area(Observable):
             channel: self.get_channel(channel)
             for channel in self._bridge.get_channel_numbers(self._number)
         }
+
+    @property
+    def cover(self) -> "TimedCover | None":
+        """Return the timed cover, or None if the area is not configured as one."""
+        return self._bridge.get_cover(self._number)
 
     @property
     def current_preset(self) -> Preset | None:
