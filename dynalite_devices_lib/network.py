@@ -52,6 +52,11 @@ class DynetNetwork:
         """Return the areas that are configured or were discovered, by number."""
         return {area: self._bridge.get_area(area) for area in self._bridge.area_numbers}
 
+    @property
+    def panels(self) -> dict[tuple[int, int], "Panel"]:
+        """Return the configured panels, by device code and box."""
+        return {key: self._bridge.get_panel(*key) for key in self._bridge.panel_keys}
+
 
 class Preset:
     """A preset of an area."""
@@ -246,14 +251,17 @@ class Area(Observable):
         return self._presets[preset]
 
 
-class Panel:
+class Panel(Observable):
     """A physical panel on the bus."""
 
     def __init__(self, device_code: int, box: int, bridge: "DynaliteDevices") -> None:
         """Initialize the panel."""
+        super().__init__()
         self._device_code = device_code
         self._box = box
         self._bridge = bridge
+        self._temperature: float | None = None
+        self._responding = True
 
     def __repr__(self) -> str:
         """Return a description for logs."""
@@ -273,3 +281,30 @@ class Panel:
     def name(self) -> str:
         """Return the configured name of the panel."""
         return self._bridge.get_temperature_panel_name(self._device_code, self._box)
+
+    @property
+    def temperature(self) -> float | None:
+        """Return the last temperature in degrees Celsius, or None if not known yet."""
+        return self._temperature
+
+    @property
+    def responding(self) -> bool:
+        """Return whether the panel answers.
+
+        False after several unanswered requests in a row, until the next answer.
+        """
+        return self._responding
+
+    def temperature_reported(self, temperature: float) -> None:
+        """Handle a valid temperature reply. Only for use by the library."""
+        changed = not self._responding or temperature != self._temperature
+        self._responding = True
+        self._temperature = temperature
+        if changed:
+            self._notify()
+
+    def stopped_responding(self) -> None:
+        """Handle too many unanswered requests. Only for use by the library."""
+        if self._responding:
+            self._responding = False
+            self._notify()
