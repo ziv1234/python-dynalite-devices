@@ -88,6 +88,7 @@ async def test_renamed_area(mock_gateway):
     mock_gateway.configure_dyn_dev(config, 0)
     assert device.parent is area
     assert area.name == "Playroom"
+    await mock_gateway.check_single_update(device)
 
 
 @pytest.mark.asyncio

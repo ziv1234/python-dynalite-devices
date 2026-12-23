@@ -132,7 +132,7 @@ class DynaliteConfig:
     @staticmethod
     def configure_temperature_panels(
         temperature_config: dict[str, Any],
-    ) -> dict[int, dict[str, str | int]]:
+    ) -> dict[int, dict[str, Any]]:
         """Return the configuration of the panels to read the temperature from.
 
         Panels are a dict of box to panel config, or a list of boxes.
@@ -148,7 +148,7 @@ class DynaliteConfig:
         panels = temperature_config.get(CONF_PANEL, {})
         if not isinstance(panels, dict):
             panels = {box: {} for box in panels}
-        result: dict[int, dict[str, str | int]] = {}
+        result: dict[int, dict[str, Any]] = {}
         for box_val, panel_config in panels.items():  # box may be a string '26'
             box = DynaliteConfig.configure_byte(box_val, CONF_PANEL)
             panel_config = panel_config or {}
