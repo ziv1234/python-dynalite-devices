@@ -684,12 +684,14 @@ class DynaliteDevices:
                 # Things may have changed while we couldn't hear the bus
                 self._was_disconnected = False
                 self.request_area_states()
+            self.network.connection_changed()
         elif event.event_type == EVENT_DISCONNECTED:
             LOGGER.debug("Received DISCONNECTED message")
             self.connected = False
             self._temperature_poller.stop()
             self._was_disconnected = True
             self.update_device()
+            self.network.connection_changed()
         elif event.event_type == EVENT_PRESET:
             LOGGER.debug("Received PRESET message")
             assert event.data
@@ -706,6 +708,7 @@ class DynaliteDevices:
                     },
                 )
             )
+            self.network.preset_recalled(event.data[CONF_AREA], event.data[CONF_PRESET])
         elif event.event_type == EVENT_CHANNEL:
             LOGGER.debug("Received CHANNEL message")
             old_network = self._network_settings() if self._auto_discover else None
@@ -997,9 +1000,14 @@ class DynaliteDevices:
         """Return the numbers of an area's configured or discovered channels."""
         return self._item_numbers(area, CONF_CHANNEL)
 
+    @property
+    def is_connected(self) -> bool:
+        """Return whether there is a connection that is not being closed."""
+        return self.connected and not self._resetting
+
     def check_connected(self) -> None:
         """Raise an error if a command could not be sent now."""
-        if self._resetting or not self.connected:
+        if not self.is_connected:
             raise NotConnectedError("Not connected to the Dynalite gateway")
 
     def _settings(self, area: int) -> dict[str, Any]:
@@ -1094,6 +1102,7 @@ class DynaliteDevices:
         """Reset the connections and timers."""
         self._resetting = True
         self._temperature_poller.stop()
+        self.network.connection_changed()
         await self._dynalite.async_reset()
         while self._timer_active:
             await asyncio.sleep(0.1)

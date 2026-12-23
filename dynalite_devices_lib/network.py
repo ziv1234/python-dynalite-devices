@@ -20,28 +20,52 @@ class NotConnectedError(ConnectionError):
     """A command was not sent, because there is no connection to the gateway."""
 
 
+class Subscribers[*Args]:
+    """Callbacks that get the same arguments, until they unsubscribe."""
+
+    def __init__(self) -> None:
+        """Initialize without subscribers."""
+        self._callbacks: dict[object, Callable[[*Args], None]] = {}
+
+    def add(self, callback: Callable[[*Args], None]) -> Callable[[], None]:
+        """Add a callback, and return a function that removes it."""
+        key = object()
+        self._callbacks[key] = callback
+
+        def unsubscribe() -> None:
+            """Stop calling back."""
+            self._callbacks.pop(key, None)
+
+        return unsubscribe
+
+    def tell(self, *args: *Args) -> None:
+        """Call everyone back."""
+        for callback in list(self._callbacks.values()):
+            callback(*args)
+
+
 class Observable:
     """Something whose state can be followed."""
 
     def __init__(self) -> None:
         """Initialize without subscribers."""
-        self._subscribers: dict[object, Callable[[], None]] = {}
+        self._subscribers = Subscribers[()]()
 
     def subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
         """Call back when the state changes, until the returned function is called."""
-        key = object()
-        self._subscribers[key] = callback
-
-        def unsubscribe() -> None:
-            """Stop calling back."""
-            self._subscribers.pop(key, None)
-
-        return unsubscribe
+        return self._subscribers.add(callback)
 
     def _notify(self) -> None:
         """Tell the subscribers that the state changed."""
-        for callback in list(self._subscribers.values()):
-            callback()
+        self._subscribers.tell()
+
+
+@dataclass(frozen=True, kw_only=True)
+class PresetRecalled:
+    """An area went to a preset, or reported that it is at one."""
+
+    area: int
+    preset: int
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -63,7 +87,11 @@ class DynetNetwork:
     def __init__(self, bridge: "DynaliteDevices") -> None:
         """Initialize the network."""
         self._bridge = bridge
-        self._change_subscribers: dict[object, Callable[[NetworkChanges], None]] = {}
+        self._change_subscribers = Subscribers[NetworkChanges]()
+        self._connection_subscribers = Subscribers[bool]()
+        self._preset_subscribers = Subscribers[PresetRecalled]()
+        # What the connection subscribers heard last
+        self._told_connected = False
 
     def configure(self, config: NetworkConfig) -> NetworkChanges:
         """Set the configuration, and return what changed in the network.
@@ -81,19 +109,49 @@ class DynetNetwork:
         That is after a new configuration, and when something is discovered or
         forgotten. It ends when the returned function is called.
         """
-        key = object()
-        self._change_subscribers[key] = callback
-
-        def unsubscribe() -> None:
-            """Stop calling back."""
-            self._change_subscribers.pop(key, None)
-
-        return unsubscribe
+        return self._change_subscribers.add(callback)
 
     def changed(self, changes: NetworkChanges) -> None:
         """Tell the subscribers what changed. Only for use by the library."""
-        for callback in list(self._change_subscribers.values()):
-            callback(changes)
+        self._change_subscribers.tell(changes)
+
+    @property
+    def connected(self) -> bool:
+        """Return whether there is a connection to the gateway."""
+        return self._bridge.is_connected
+
+    def subscribe_connection(
+        self, callback: Callable[[bool], None]
+    ) -> Callable[[], None]:
+        """Call back with True when connected, and with False when disconnected.
+
+        That includes a connection that the application closes itself. The
+        callback is not called for the state at the time of subscribing, which
+        is in connected. It ends when the returned function is called.
+        """
+        return self._connection_subscribers.add(callback)
+
+    def connection_changed(self) -> None:
+        """Tell the subscribers if this is news. Only for use by the library."""
+        if self.connected != self._told_connected:
+            self._told_connected = self.connected
+            self._connection_subscribers.tell(self._told_connected)
+
+    def subscribe_presets(
+        self, callback: Callable[[PresetRecalled], None]
+    ) -> Callable[[], None]:
+        """Call back for every preset on the bus, and the ones we recall.
+
+        Unlike Area.subscribe, that is also when the area already was at the
+        preset, and for areas and presets that are not configured. An area that
+        answers what its preset is counts too, as after connecting. It ends when
+        the returned function is called.
+        """
+        return self._preset_subscribers.add(callback)
+
+    def preset_recalled(self, area: int, preset: int) -> None:
+        """Tell the subscribers about a preset. Only for use by the library."""
+        self._preset_subscribers.tell(PresetRecalled(area=area, preset=preset))
 
     @property
     def areas(self) -> dict[int, "Area"]:
