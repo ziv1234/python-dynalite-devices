@@ -49,6 +49,13 @@ from .const import (
     DEFAULT_QUERY_CHANNEL,
     DEFAULT_TEMPLATES,
 )
+from .network_config import AreaConfig, NetworkConfig
+
+
+def _without_none(settings: dict[str, Any]) -> dict[str, Any]:
+    """Return the settings that have a value, so that the others get a default."""
+    return {conf: value for conf, value in settings.items() if value is not None}
+
 
 PRESET_CONFS = {
     CONF_ROOM: [CONF_ROOM_ON, CONF_ROOM_OFF],
@@ -117,6 +124,80 @@ class DynaliteConfig:
         self.temperature_panels = self.configure_temperature_panels(
             config.get(CONF_TEMPERATURE, {})
         )
+        # the same, by device code and box
+        self.panels = {
+            (panel[CONF_DEVICE_CODE], box): panel
+            for box, panel in self.temperature_panels.items()
+        }
+
+    @classmethod
+    def from_network(
+        cls, network: NetworkConfig, connection: dict[str, Any]
+    ) -> "DynaliteConfig":
+        """Return the configuration for a typed one, with the connection's settings."""
+        config = cls(
+            {
+                **connection,
+                CONF_ACTIVE: network.state_queries.value,
+                CONF_AUTO_DISCOVER: network.discover,
+                CONF_POLL_TIMER: network.cover_interval,
+                CONF_DEFAULT: {CONF_FADE: network.fade},
+                CONF_AREA: {
+                    number: cls._area_to_dict(area)
+                    for number, area in network.areas.items()
+                },
+            }
+        )
+        # The dict has room for only one device code per box
+        for (device_code, box), panel in network.panels.items():
+            settings = {
+                CONF_DEVICE_CODE: device_code,
+                CONF_STATE_TYPE: panel.state_type,
+                **_without_none({CONF_NAME: panel.name}),
+            }
+            [resolved] = cls.configure_temperature_panels(
+                {CONF_PANEL: {box: settings}}
+            ).values()
+            config.panels[device_code, box] = resolved
+        return config
+
+    @staticmethod
+    def _area_to_dict(area: AreaConfig) -> dict[str, Any]:
+        """Return the settings of an area as in the dict configuration."""
+        result: dict[str, Any] = {
+            **_without_none({CONF_NAME: area.name, CONF_FADE: area.fade}),
+            CONF_NO_DEFAULT: True,
+            CONF_QUERY_CHANNEL: area.query_channel,
+            CONF_PRESET: {
+                number: _without_none(
+                    {
+                        CONF_NAME: preset.name,
+                        CONF_FADE: preset.fade,
+                        CONF_LEVEL: preset.level,
+                    }
+                )
+                for number, preset in area.presets.items()
+            },
+            CONF_CHANNEL: {
+                number: _without_none(
+                    {CONF_NAME: channel.name, CONF_FADE: channel.fade}
+                )
+                for number, channel in area.channels.items()
+            },
+        }
+        if area.cover:
+            result.update(
+                {
+                    CONF_TEMPLATE: CONF_TIME_COVER,
+                    CONF_OPEN_PRESET: area.cover.open_preset,
+                    CONF_CLOSE_PRESET: area.cover.close_preset,
+                    CONF_STOP_PRESET: area.cover.stop_preset,
+                    CONF_CHANNEL_COVER: area.cover.channel or 0,
+                    CONF_DURATION: area.cover.duration,
+                    CONF_TILT_TIME: area.cover.tilt_duration,
+                }
+            )
+        return result
 
     @staticmethod
     def configure_byte(value: int | str, conf: str) -> int:
