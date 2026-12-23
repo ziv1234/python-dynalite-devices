@@ -99,7 +99,8 @@ above.
 
 Call `DynaliteDevices.configure()` again to apply a new configuration without
 reconnecting. New devices go to `new_device_func`, and devices that look different
-(a new name, for example) to `update_device_func`.
+(a new name, for example) to `update_device_func`. With `active` set to `init` or
+`on`, only new areas and channels are asked for their state.
 
 Pass `remove_device_func` to also be told about devices that are gone:
 
