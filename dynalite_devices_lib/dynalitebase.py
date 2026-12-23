@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from .const import CONF_CHANNEL
+from .network import Area, Panel
 
 if TYPE_CHECKING:  # pragma: no cover
     from .dynalite_devices import DynaliteDevices
@@ -29,6 +30,22 @@ class DynaliteBaseDevice(ABC):
     @abstractmethod
     def unique_id(self) -> str:
         """Return the ID of this device."""
+
+    @property
+    def parent(self) -> Area | Panel:
+        """Return the area, or the physical panel, that this belongs to.
+
+        Devices that belong to the same one share the same object.
+        """
+        return self._bridge.get_area(self._area)
+
+    @property
+    @abstractmethod
+    def item_name(self) -> str | None:
+        """Return the name within the parent, without the parent's name.
+
+        None means that it stands for the whole area, so the area's name is enough.
+        """
 
     @property
     def area_name(self) -> str:
@@ -89,6 +106,11 @@ class DynaliteChannelBaseDevice(DynaliteBaseDevice):
         return self._bridge.get_channel_name(self._area, self._channel)
 
     @property
+    def item_name(self) -> str:
+        """Return the name of the channel, without its area."""
+        return self._bridge.get_channel_item_name(self._area, self._channel)
+
+    @property
     def unique_id(self) -> str:
         """Return the ID of this device."""
         return "dynalite_area_" + str(self._area) + "_channel_" + str(self._channel)
@@ -112,6 +134,11 @@ class DynaliteMultiDevice(DynaliteBaseDevice):
     def name(self) -> str:
         """Return the name of the device."""
         return self._bridge.get_multi_name(self._area)
+
+    @property
+    def item_name(self) -> None:
+        """Return no name, as the area's name is enough."""
+        return None
 
     def get_device(self, devnum: int) -> DynaliteBaseDevice:
         """Get one of the devices."""
