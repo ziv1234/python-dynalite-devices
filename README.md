@@ -142,6 +142,19 @@ It replaces what `DynaliteDevices.configure()` set, apart from the address and n
 of the gateway. `devices.network.subscribe_changes(callback)` passes on the same
 changes, and also what autodiscovery finds and what is forgotten.
 
+### Following the whole network
+
+```python
+network = devices.network
+network.connected  # whether there is a connection to the gateway
+unsubscribe = network.subscribe_connection(on_connection)  # True or False
+unsubscribe = network.subscribe_presets(on_preset)  # PresetRecalled(area=12, preset=3)
+```
+
+`subscribe_presets` passes on every preset that is recalled or reported, also when
+the area was already at that preset or is not configured. To follow the current
+preset of one area, use `area.subscribe`.
+
 ## Forgetting a device
 
 `DynaliteDevices.forget_device(unique_id)` drops a device from the library, for
