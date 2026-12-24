@@ -26,10 +26,12 @@ from .const import (
     CONF_DURATION,
     CONF_FADE,
     CONF_HIDDEN_ENTITY,
+    CONF_HOST,
     CONF_LEVEL,
     CONF_NAME,
     CONF_NONE,
     CONF_OPEN_PRESET,
+    CONF_PORT,
     CONF_PRESET,
     CONF_QUERY_CHANNEL,
     CONF_ROOM,
@@ -60,7 +62,15 @@ from .dynalitebase import DynaliteBaseDevice
 from .dynet import DynetPacket
 from .event import DynetEvent
 from .light import DynaliteChannelLightDevice
-from .network import Area, DynetNetwork, NotConnectedError, Panel
+from .network import (
+    Area,
+    DynetNetwork,
+    NetworkChanges,
+    NetworkItem,
+    NotConnectedError,
+    Panel,
+)
+from .network_config import NetworkConfig
 from .switch import (
     DynaliteChannelSwitchDevice,
     DynaliteDualPresetSwitchDevice,
@@ -75,6 +85,16 @@ from .timed_cover import TimedCover
 
 # A temperature panel is identified by its device code and box
 PanelKey = tuple[int, int]
+
+# What a time cover needs, apart from the settings of its area
+COVER_SETTINGS = (
+    CONF_OPEN_PRESET,
+    CONF_CLOSE_PRESET,
+    CONF_STOP_PRESET,
+    CONF_CHANNEL_COVER,
+    CONF_DURATION,
+    CONF_TILT_TIME,
+)
 
 
 class DynaliteNotification:
@@ -181,7 +201,26 @@ class DynaliteDevices:
         configuration. See also remove_device_func.
         """
         LOGGER.debug("bridge async_configure - %s", config)
-        configurator = DynaliteConfig(config)
+        self._apply(DynaliteConfig(config))
+
+    def configure_network(self, config: NetworkConfig) -> NetworkChanges:
+        """Configure the network and return what changed.
+
+        For DynetNetwork.configure. The connection keeps its settings.
+        """
+        LOGGER.debug("bridge configure_network - %s", config)
+        connection = {
+            CONF_NAME: self.name,
+            CONF_HOST: self._host,
+            CONF_PORT: self._port,
+        }
+        return self._apply(
+            DynaliteConfig.from_network(config, connection if self._host else {})
+        )
+
+    def _apply(self, configurator: DynaliteConfig) -> NetworkChanges:
+        """Bring everything in line with a configuration, and return what changed."""
+        old_network = self._network_settings()
         self._configured = False
         old_states = self._visible_states()
         known = self._known_items()
@@ -196,10 +235,7 @@ class DynaliteDevices:
         self._default_query_channel = configurator.default_query_channel
         self._default_presets = configurator.default_presets
         self._merge_areas(configurator.area)
-        self._temperature_panels = {
-            (panel_config[CONF_DEVICE_CODE], box): panel_config
-            for box, panel_config in configurator.temperature_panels.items()
-        }
+        self._temperature_panels = configurator.panels
         removed = self._drop_devices() if self._remove_device_func else []
         # now register the channels and presets
         for area in self._area:
@@ -230,6 +266,47 @@ class DynaliteDevices:
         for device, old_state in old_states.items():
             if device in new_states and new_states[device] != old_state:
                 self.update_device(device)
+        return self._announce_changes(old_network)
+
+    def _network_settings(self) -> dict[NetworkItem, Any]:
+        """Return the settings of everything in the network."""
+        result: dict[NetworkItem, Any] = {}
+        for number, area in self.network.areas.items():
+            config = self._area[number]
+            result[area] = [
+                config[conf] for conf in (CONF_NAME, CONF_FADE, CONF_QUERY_CHANNEL)
+            ]
+            for preset_number, preset in area.presets.items():
+                settings = config[CONF_PRESET][preset_number]
+                result[preset] = [
+                    settings.get(conf) for conf in (CONF_NAME, CONF_FADE, CONF_LEVEL)
+                ]
+            for channel_number, channel in area.channels.items():
+                settings = config[CONF_CHANNEL][channel_number]
+                result[channel] = [settings[conf] for conf in (CONF_NAME, CONF_FADE)]
+            if area.cover:
+                result[area.cover] = [
+                    self._poll_timer,
+                    *(config[conf] for conf in COVER_SETTINGS),
+                ]
+        for key, panel in self.network.panels.items():
+            settings = self._temperature_panels[key]
+            result[panel] = [settings[conf] for conf in (CONF_NAME, CONF_STATE_TYPE)]
+        return result
+
+    def _announce_changes(self, old: dict[NetworkItem, Any]) -> NetworkChanges:
+        """Tell the subscribers what changed in the network, and return it."""
+        new = self._network_settings()
+        changes = NetworkChanges(
+            added=tuple(item for item in new if item not in old),
+            updated=tuple(
+                item for item in new if item in old and new[item] != old[item]
+            ),
+            removed=tuple(item for item in old if item not in new),
+        )
+        if changes:
+            self.network.changed(changes)
+        return changes
 
     def _merge_areas(self, configured: dict[int, Any]) -> None:
         """Set the areas to the configured ones plus what was found on the bus."""
@@ -503,6 +580,14 @@ class DynaliteDevices:
 
         Return whether a device was forgotten.
         """
+        old_network = self._network_settings()
+        forgotten = self._forget_device(unique_id)
+        if forgotten:
+            self._announce_changes(old_network)
+        return forgotten
+
+    def _forget_device(self, unique_id: str) -> bool:
+        """Forget a device, and return whether there was one to forget."""
         for conf, table in (
             (CONF_PRESET, self._added_presets),
             (CONF_CHANNEL, self._added_channels),
@@ -608,7 +693,10 @@ class DynaliteDevices:
         elif event.event_type == EVENT_PRESET:
             LOGGER.debug("Received PRESET message")
             assert event.data
+            old_network = self._network_settings() if self._auto_discover else None
             self.handle_preset_selection(event)
+            if old_network is not None:
+                self._announce_changes(old_network)
             self.send_notification(
                 DynaliteNotification(
                     NOTIFICATION_PRESET,
@@ -620,7 +708,10 @@ class DynaliteDevices:
             )
         elif event.event_type == EVENT_CHANNEL:
             LOGGER.debug("Received CHANNEL message")
+            old_network = self._network_settings() if self._auto_discover else None
             self.handle_channel_change(event)
+            if old_network is not None:
+                self._announce_changes(old_network)
         elif event.event_type == EVENT_PHYSICAL_STATE:
             LOGGER.debug("Received PHYSICAL_STATE message")
             self.handle_physical_state(event)

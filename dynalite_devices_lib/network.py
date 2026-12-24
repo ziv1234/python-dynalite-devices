@@ -2,7 +2,10 @@
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from .network_config import NetworkConfig
 
 if TYPE_CHECKING:  # pragma: no cover
     from .dynalite_devices import DynaliteDevices
@@ -41,12 +44,56 @@ class Observable:
             callback()
 
 
+@dataclass(frozen=True, kw_only=True)
+class NetworkChanges:
+    """What is new, has other settings, or is gone."""
+
+    added: "tuple[NetworkItem, ...]" = ()
+    updated: "tuple[NetworkItem, ...]" = ()
+    removed: "tuple[NetworkItem, ...]" = ()
+
+    def __bool__(self) -> bool:
+        """Return whether there are any changes."""
+        return bool(self.added or self.updated or self.removed)
+
+
 class DynetNetwork:
     """The network behind a gateway."""
 
     def __init__(self, bridge: "DynaliteDevices") -> None:
         """Initialize the network."""
         self._bridge = bridge
+        self._change_subscribers: dict[object, Callable[[NetworkChanges], None]] = {}
+
+    def configure(self, config: NetworkConfig) -> NetworkChanges:
+        """Set the configuration, and return what changed in the network.
+
+        This replaces the one from DynaliteDevices.configure, apart from the
+        address and name of the gateway.
+        """
+        return self._bridge.configure_network(config)
+
+    def subscribe_changes(
+        self, callback: Callable[[NetworkChanges], None]
+    ) -> Callable[[], None]:
+        """Call back when anything is added, changed or removed.
+
+        That is after a new configuration, and when something is discovered or
+        forgotten. It ends when the returned function is called.
+        """
+        key = object()
+        self._change_subscribers[key] = callback
+
+        def unsubscribe() -> None:
+            """Stop calling back."""
+            self._change_subscribers.pop(key, None)
+
+        return unsubscribe
+
+    def changed(self, changes: NetworkChanges) -> None:
+        """Tell the subscribers what changed. Only for use by the library."""
+        for callback in list(self._change_subscribers.values()):
+            callback(changes)
 
     @property
     def areas(self) -> dict[int, "Area"]:
@@ -314,3 +361,6 @@ class Panel(Observable):
         if self._responding:
             self._responding = False
             self._notify()
+
+
+type NetworkItem = "Area | Preset | Channel | TimedCover | Panel"

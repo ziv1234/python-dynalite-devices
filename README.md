@@ -118,6 +118,30 @@ they are configured again, and never replaced.
 Devices found by autodiscovery stay, even when it is turned off later, until they
 are forgotten or the library is restarted.
 
+### Typed configuration
+
+`devices.network.configure()` takes a typed configuration, and says what changed:
+
+```python
+from dynalite_devices_lib.network_config import (
+    AreaConfig,
+    ChannelConfig,
+    NetworkConfig,
+)
+
+config = NetworkConfig(
+    areas={12: AreaConfig(name="Kids room", channels={3: ChannelConfig(name="Lamp")})},
+)
+changes = devices.network.configure(config)
+changes.added  # the new areas, presets, channels, covers and panels
+changes.updated  # the ones with other settings
+changes.removed
+```
+
+It replaces what `DynaliteDevices.configure()` set, apart from the address and name
+of the gateway. `devices.network.subscribe_changes(callback)` passes on the same
+changes, and also what autodiscovery finds and what is forgotten.
+
 ## Forgetting a device
 
 `DynaliteDevices.forget_device(unique_id)` drops a device from the library, for
