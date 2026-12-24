@@ -703,6 +703,11 @@ class DynaliteDevices:
         """Return the numbers of the areas that are configured or discovered."""
         return sorted(self._area)
 
+    @property
+    def panel_keys(self) -> list[PanelKey]:
+        """Return the device code and box of the configured panels."""
+        return sorted(self._temperature_panels)
+
     def get_preset_numbers(self, area: int) -> list[int]:
         """Return the numbers of an area's configured or discovered presets."""
         return sorted(self._area.get(area, {}).get(CONF_PRESET, {}))

@@ -149,6 +149,7 @@ class DynalitePanelTemperatureDevice(DynaliteBaseDevice):
         if self._misses >= TEMPERATURE_MAX_MISSES and self._responding:
             self._responding = False
             self._bridge.update_device(self)
+            self.parent.stopped_responding()
 
     def update_temperature(self, temperature: float) -> None:
         """Handle a valid temperature reply."""
@@ -159,6 +160,7 @@ class DynalitePanelTemperatureDevice(DynaliteBaseDevice):
         self._temperature = temperature
         if changed:
             self._bridge.update_device(self)
+        self.parent.temperature_reported(temperature)
 
 
 class DynalitePanelTemperaturePoller:
