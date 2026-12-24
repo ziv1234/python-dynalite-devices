@@ -47,7 +47,7 @@ An `Area` has a `number` and a `name`. A `Panel` is a physical panel, with a
 object, and its name follows the configuration. `unique_id` and `name` are
 unchanged.
 
-## Areas, presets, channels and panels
+## Areas, presets, channels, covers and panels
 
 `DynaliteDevices.network` describes the Dynet network itself, instead of the
 devices made from it. It uses the same connection and configuration, and is the
@@ -68,6 +68,14 @@ await channel.set_level(0.5)  # with the configured fade
 await channel.set_level(0.5, fade=2)  # in 2 seconds, up to 5.1
 unsubscribe = channel.subscribe(on_change)  # when level changes
 
+cover = area.cover  # TimedCover, or None if the area is not a time cover
+cover.position  # 0.0 (closed) to 1.0, or None if not known yet
+cover.tilt  # 0.0 to 1.0, or None without tilt
+cover.motion  # Motion.OPENING, CLOSING or STOPPED
+await cover.open()  # or close() or stop()
+await cover.set_position(0.8)  # returns when it is there. Also set_tilt()
+unsubscribe = cover.subscribe(on_change)  # when any of these change
+
 panel = devices.network.panels[0xFD, 5]  # by device code and box
 panel.temperature  # in degrees Celsius, or None if not known yet
 panel.responding  # False after 3 unanswered requests in a row
@@ -75,10 +83,15 @@ unsubscribe = panel.subscribe(on_change)  # when either changes
 ```
 
 `areas`, `presets` and `channels` hold what is configured or was discovered.
-Unlike the devices, `recall_preset` and `set_level` raise `NotConnectedError` when
-there is no connection to the gateway, instead of queueing the command. Recalling
-a preset does not change `level`: the levels in a preset are stored in the
-Dynalite devices, so they are only known once a channel reports its level.
+Unlike the devices, commands raise `NotConnectedError` when there is no connection
+to the gateway, instead of queueing the command. Recalling a preset does not
+change `level`: the levels in a preset are stored in the Dynalite devices, so they
+are only known once a channel reports its level.
+
+A cover does not report its position, so the library estimates it from how long
+the cover moves. An application that keeps the position over a restart can give it
+back with `cover.restore(position, tilt)`, which moves nothing.
+
 `panels` holds the panels configured for panel temperatures, polled as described
 above.
 
