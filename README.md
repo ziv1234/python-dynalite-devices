@@ -47,6 +47,26 @@ An `Area` has a `number` and a `name`. A `Panel` is a physical panel, with a
 object, and its name follows the configuration. `unique_id` and `name` are
 unchanged.
 
+## Areas and presets
+
+`DynaliteDevices.network` describes the Dynet network itself, instead of the
+devices made from it. It uses the same connection and configuration, and is the
+start of the API planned in
+[#33](https://github.com/dynalite-community/python-dynalite-devices/issues/33):
+
+```python
+area = devices.network.areas[12]
+area.presets[3].name  # "Dim"
+area.current_preset  # Preset, or None if not known yet
+await area.recall_preset(3)  # with the configured fade
+await area.recall_preset(3, fade=2)  # in 2 seconds
+unsubscribe = area.subscribe(on_change)  # when current_preset changes
+```
+
+`areas` and `presets` hold what is configured or was discovered. Unlike a preset
+switch, `recall_preset` raises `NotConnectedError` when there is no connection to
+the gateway, instead of queueing the command.
+
 ## Forgetting a device
 
 `DynaliteDevices.forget_device(unique_id)` drops a device from the library, for
