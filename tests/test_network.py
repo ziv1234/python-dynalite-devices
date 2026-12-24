@@ -178,14 +178,20 @@ async def test_recall_preset(mock_gateway, preset, fade, packet):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("preset", "fade"), [(0, 0), (1, 1311), (1, -1)])
+@pytest.mark.parametrize(("preset", "fade"), [(0, 0), (2049, 0), (1, 1311), (1, -1)])
 async def test_recall_invalid(mock_gateway, preset, fade):
-    """Test that values that do not fit in a packet are refused, not sent."""
+    """Test that values that do not fit are refused, and do not block the next."""
     area, _ = await start(mock_gateway, kids_room(preset=PRESETS), 2)
     with pytest.raises(ValueError):
         await area.recall_preset(preset, fade)
     await mock_gateway.check_writes([])
     assert area.current_preset is None
+    await area.recall_preset(4)
+    await mock_gateway.check_single_write(
+        DynetPacket.select_area_preset_packet(12, 4, 0)
+    )
+    await mock_gateway.check_notifications([preset_notification(12, 4)])
+    mock_gateway.update_dev_func.reset_mock()
 
 
 @pytest.mark.asyncio

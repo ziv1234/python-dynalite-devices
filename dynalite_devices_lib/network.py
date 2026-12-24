@@ -7,6 +7,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # pragma: no cover
     from .dynalite_devices import DynaliteDevices
 
+# What fits in a packet that recalls a preset
+MAX_PRESET = 2048  # 256 banks of 8
+MAX_PRESET_FADE = 1310.7  # seconds: two bytes, in steps of 0.02
+
 
 class NotConnectedError(ConnectionError):
     """A command was not sent, because there is no connection to the gateway."""
@@ -103,11 +107,13 @@ class Area:
         Raise NotConnectedError if there is no connection to the gateway, and
         ValueError if the preset or the fade does not fit in a packet.
         """
-        if preset < 1:
-            raise ValueError("Preset numbers start at 1")
-        self._bridge.check_connected()
+        if not 1 <= preset <= MAX_PRESET:
+            raise ValueError(f"Preset {preset} is not between 1 and {MAX_PRESET}")
         if fade is None:
             fade = self._bridge.get_preset_fade(self._number, preset)
+        if not 0 <= fade <= MAX_PRESET_FADE:
+            raise ValueError(f"Fade {fade} is not between 0 and {MAX_PRESET_FADE} s")
+        self._bridge.check_connected()
         self._bridge.select_preset(self._number, preset, fade)
         # The state is updated through the event loop. Let that happen first, so
         # that current_preset is the new one when this returns.
