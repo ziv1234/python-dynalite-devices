@@ -211,19 +211,19 @@ class Dynalite:
     def request_channel_level(self, area: int, channel: int) -> None:
         """Request a level for a specific channel."""
         packet = DynetPacket.request_channel_level_packet(area, channel)
-        self.write(packet)
+        self._write_query(packet)
 
     def request_area_preset(self, area: int, query_channel: int) -> None:
         """Request current preset of an area."""
         packet = DynetPacket.request_area_preset_packet(area, query_channel)
-        self.write(packet)
+        self._write_query(packet)
 
     def request_physical_state(
         self, device_code: int, box: int, state_type: int
     ) -> None:
         """Request a physical state (e.g. temperature) of a device."""
         packet = DynetPacket.request_physical_state_packet(device_code, box, state_type)
-        self.write(packet)
+        self._write_query(packet)
 
     def _broadcast_packet(self, msg: list[int]) -> None:
         """Pass on a raw packet."""
@@ -371,9 +371,30 @@ class Dynalite:
             )
         self._out_buffer = fresh
 
+    def _write_query(self, packet: DynetPacket) -> None:
+        """Write a query, or skip it if it does not fit in a packet.
+
+        The library sends queries on its own for everything in the config, so one
+        for an area or channel that can't exist must not stop the setup.
+        """
+        try:
+            self.write(packet)
+        except ValueError as err:
+            LOGGER.warning("Not sending a query: %s", err)
+
     def write(self, new_packet: DynetPacket | None = None) -> None:
-        """Write a packet or trigger write loop."""
+        """Write a packet or trigger write loop.
+
+        Raise ValueError if the values do not fit in a packet. Such a packet is
+        not queued, as it would block the ones after it.
+        """
         if new_packet is not None:
+            try:
+                bytes(new_packet.raw_msg)
+            except ValueError as err:
+                raise ValueError(
+                    f"Packet {new_packet.raw_msg} has a value that does not fit"
+                ) from err
             self._out_buffer.append((new_packet, time.monotonic()))
         if self._writer is None:
             LOGGER.debug("write before transport is ready. queuing")
