@@ -33,6 +33,11 @@ class DynaliteChannelSwitchDevice(DynaliteChannelBaseDevice):
         """Return true if switch is on."""
         return self._level > 0
 
+    @property
+    def level(self) -> float:
+        """Return the level, between 0..1."""
+        return self._level
+
     def update_level(self, actual_level: float, target_level: float) -> None:
         """Update the current level."""
         # pylint: disable=unused-argument

@@ -446,6 +446,8 @@ async def test_reconfigure(mock_gateway, fast_polling):
     assert panel_1.temperature is None
     # add panel 1 back - no new device, and it waits until it is due
     mock_gateway.configure_dyn_dev(temperature_config([1, 2]), 0)
+    # panel 1 is available again, and panel 2 lost its name
+    await mock_gateway.check_updates([panel_1, panel_2])
     await asyncio.sleep(PERIOD / 2)
     assert [box for (_, box) in requests] == [1, 2]
     await asyncio.sleep(PERIOD / 2)

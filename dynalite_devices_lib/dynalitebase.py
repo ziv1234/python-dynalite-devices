@@ -145,10 +145,12 @@ class DynaliteMultiDevice(DynaliteBaseDevice):
         assert devnum in self._devices
         return self._devices[devnum]
 
-    def set_device(self, devnum: int, device: DynaliteBaseDevice) -> None:
-        """Set one of the attached devices."""
-        self._devices[devnum] = device
-        device.add_listener(self.listener)
+    def set_devices(self, devices: dict[int, DynaliteBaseDevice]) -> None:
+        """Set the attached devices, instead of the ones that were attached."""
+        self.release_devices()
+        self._devices = devices
+        for device in devices.values():
+            device.add_listener(self.listener)
 
     def has_device(self, device: DynaliteBaseDevice) -> bool:
         """Return whether a device is one of the attached devices."""

@@ -95,6 +95,28 @@ back with `cover.restore(position, tilt)`, which moves nothing.
 `panels` holds the panels configured for panel temperatures, polled as described
 above.
 
+## Changing the configuration
+
+Call `DynaliteDevices.configure()` again to apply a new configuration without
+reconnecting. New devices go to `new_device_func`, and devices that look different
+(a new name, for example) to `update_device_func`.
+
+Pass `remove_device_func` to also be told about devices that are gone:
+
+```python
+devices = DynaliteDevices(new, update, notify, remove_device_func=remove)
+```
+
+It gets a list of the devices that are no longer configured. A device that has to
+be replaced, such as a channel that changes from a light to a switch, is in there
+too. The new one, with the same `unique_id`, goes to `new_device_func` right after.
+
+Without `remove_device_func`, those devices are kept. They are unavailable until
+they are configured again, and never replaced.
+
+Devices found by autodiscovery stay, even when it is turned off later, until they
+are forgotten or the library is restarted.
+
 ## Forgetting a device
 
 `DynaliteDevices.forget_device(unique_id)` drops a device from the library, for

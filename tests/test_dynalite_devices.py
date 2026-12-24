@@ -277,6 +277,7 @@ async def test_dynalite_devices_reconfig_with_missing(mock_gateway):
     )
     assert not device_room.available
     assert not device_cover.available
+    await mock_gateway.check_updates([device_room, device_cover])
 
 
 @pytest.mark.asyncio
