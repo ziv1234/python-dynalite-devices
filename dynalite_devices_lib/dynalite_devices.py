@@ -561,15 +561,13 @@ class DynaliteDevices:
         if action == CONF_ACTION_REPORT:
             actual_level = (255 - event.data[CONF_ACT_LEVEL]) / 254
             target_level = (255 - event.data[CONF_TRGT_LEVEL]) / 254
-            channel_to_set = self._added_channels[area][channel]
-            channel_to_set.update_level(actual_level, target_level)
-            self.update_device(channel_to_set)
+            assert channel
+            self._update_channel(area, channel, actual_level, target_level)
         elif action == CONF_ACTION_CMD:
             target_level = (255 - event.data[CONF_TRGT_LEVEL]) / 254
             # when there is only a "set channel level" command, assume that this is both the actual and the target
-            channel_to_set = self._added_channels[area][channel]
-            channel_to_set.update_level(target_level, target_level)
-            self.update_device(channel_to_set)
+            assert channel
+            self._update_channel(area, channel, target_level, target_level)
         elif action == CONF_ACTION_STOP:
             if channel:
                 channel_to_set = self._added_channels[area][channel]
@@ -589,9 +587,16 @@ class DynaliteDevices:
                 area_channels = self._added_channels.get(area, {})
                 # without a channel, it is for all the channels in the area
                 for cur_channel in [channel] if channel else area_channels:
-                    channel_to_set = area_channels[cur_channel]
-                    channel_to_set.update_level(target_level, target_level)
-                    self.update_device(channel_to_set)
+                    self._update_channel(area, cur_channel, target_level, target_level)
+
+    def _update_channel(
+        self, area: int, channel: int, actual_level: float, target_level: float
+    ) -> None:
+        """Update the level of a channel, in its device and in the network."""
+        device = self._added_channels[area][channel]
+        device.update_level(actual_level, target_level)
+        self.update_device(device)
+        self.get_area(area).get_channel(channel).level_changed(actual_level)
 
     def handle_physical_state(self, event: DynetEvent) -> None:
         """Update a panel temperature from a physical state reply."""
@@ -638,8 +643,12 @@ class DynaliteDevices:
     def set_channel_level(
         self, area: int, channel: int, level: float, fade: float
     ) -> None:
-        """Set the level for a channel."""
+        """Set the level for a channel, always with its configured fade."""
         fade = self._area[area][CONF_CHANNEL][channel][CONF_FADE]
+        self.fade_channel(area, channel, level, fade)
+
+    def fade_channel(self, area: int, channel: int, level: float, fade: float) -> None:
+        """Set the level for a channel with the given fade."""
         self._dynalite.set_channel_level(area, channel, level, fade)
 
     def select_preset(self, area: int, preset: int, fade: float) -> None:
@@ -697,6 +706,10 @@ class DynaliteDevices:
     def get_preset_numbers(self, area: int) -> list[int]:
         """Return the numbers of an area's configured or discovered presets."""
         return sorted(self._area.get(area, {}).get(CONF_PRESET, {}))
+
+    def get_channel_numbers(self, area: int) -> list[int]:
+        """Return the numbers of an area's configured or discovered channels."""
+        return sorted(self._area.get(area, {}).get(CONF_CHANNEL, {}))
 
     def check_connected(self) -> None:
         """Raise an error if a command could not be sent now."""

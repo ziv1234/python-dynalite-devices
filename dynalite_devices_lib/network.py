@@ -1,4 +1,4 @@
-"""The Dynet network: its areas with their presets, and its panels."""
+"""The Dynet network: its areas with their presets and channels, and its panels."""
 
 import asyncio
 from collections.abc import Callable
@@ -14,6 +14,30 @@ MAX_PRESET_FADE = 1310.7  # seconds: two bytes, in steps of 0.02
 
 class NotConnectedError(ConnectionError):
     """A command was not sent, because there is no connection to the gateway."""
+
+
+class Observable:
+    """Something whose state can be followed."""
+
+    def __init__(self) -> None:
+        """Initialize without subscribers."""
+        self._subscribers: dict[object, Callable[[], None]] = {}
+
+    def subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """Call back when the state changes, until the returned function is called."""
+        key = object()
+        self._subscribers[key] = callback
+
+        def unsubscribe() -> None:
+            """Stop calling back."""
+            self._subscribers.pop(key, None)
+
+        return unsubscribe
+
+    def _notify(self) -> None:
+        """Tell the subscribers that the state changed."""
+        for callback in list(self._subscribers.values()):
+            callback()
 
 
 class DynetNetwork:
@@ -58,16 +82,88 @@ class Preset:
         return self._bridge.get_preset_item_name(self._area.number, self._number)
 
 
-class Area:
+class Channel(Observable):
+    """A channel of an area, such as a dimmer or relay output."""
+
+    def __init__(self, area: "Area", number: int, bridge: "DynaliteDevices") -> None:
+        """Initialize the channel."""
+        super().__init__()
+        self._area = area
+        self._number = number
+        self._bridge = bridge
+        self._level: float | None = None
+
+    def __repr__(self) -> str:
+        """Return a description for logs."""
+        return f"Channel({self._area.number}, {self._number})"
+
+    @property
+    def area(self) -> "Area":
+        """Return the area of the channel."""
+        return self._area
+
+    @property
+    def number(self) -> int:
+        """Return the Dynet channel number, starting at 1."""
+        return self._number
+
+    @property
+    def name(self) -> str:
+        """Return the configured name of the channel, without its area."""
+        return self._bridge.get_channel_item_name(self._area.number, self._number)
+
+    @property
+    def level(self) -> float | None:
+        """Return the last known level, from 0.0 to 1.0, or None if not known yet.
+
+        This is what the bus or our own commands said. During a fade it is the
+        level in the last report, or the target if we only saw the command.
+        Recalling a preset does not change it, because the levels in a preset
+        are stored in the Dynalite devices.
+        """
+        return self._level
+
+    async def set_level(self, level: float, fade: float | None = None) -> None:
+        """Set the level, with a fade in seconds or else the configured one.
+
+        The packet has room for a fade of up to 5.1 seconds. Longer ones are
+        shortened to that.
+
+        Raise NotConnectedError if there is no connection to the gateway, and
+        ValueError if the level is not between 0.0 and 1.0 or the fade is
+        negative.
+        """
+        if not 0 <= level <= 1:
+            raise ValueError("Levels are between 0.0 and 1.0")
+        if fade is None:
+            fade = self._bridge.get_channel_fade(self._area.number, self._number)
+        if fade < 0:
+            raise ValueError("Fades cannot be negative")
+        self._bridge.check_connected()
+        self._bridge.fade_channel(self._area.number, self._number, level, fade)
+        # Let the event loop update the state, as in Area.recall_preset
+        await asyncio.sleep(0)
+
+    def level_changed(self, level: float) -> None:
+        """Handle a new level. Only for use by the library."""
+        # A raw level of 0 on the bus is just over 1.0
+        level = min(level, 1.0)
+        if level != self._level:
+            self._level = level
+            self._notify()
+
+
+class Area(Observable):
     """A logical area of the network."""
 
     def __init__(self, number: int, bridge: "DynaliteDevices") -> None:
         """Initialize the area."""
+        super().__init__()
         self._number = number
         self._bridge = bridge
         self._presets: dict[int, Preset] = {}
         self._current_preset: Preset | None = None
-        self._subscribers: dict[object, Callable[[], None]] = {}
+        self._channels: dict[int, Channel] = {}
 
     def __repr__(self) -> str:
         """Return a description for logs."""
@@ -89,6 +185,14 @@ class Area:
         return {
             preset: self._get_preset(preset)
             for preset in self._bridge.get_preset_numbers(self._number)
+        }
+
+    @property
+    def channels(self) -> dict[int, Channel]:
+        """Return the channels that are configured or were discovered, by number."""
+        return {
+            channel: self.get_channel(channel)
+            for channel in self._bridge.get_channel_numbers(self._number)
         }
 
     @property
@@ -119,24 +223,21 @@ class Area:
         # that current_preset is the new one when this returns.
         await asyncio.sleep(0)
 
-    def subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
-        """Call back when the current preset changes, until the result is called."""
-        key = object()
-        self._subscribers[key] = callback
-
-        def unsubscribe() -> None:
-            """Stop calling back."""
-            self._subscribers.pop(key, None)
-
-        return unsubscribe
-
     def preset_recalled(self, preset: int) -> None:
         """Handle that a preset was recalled. Only for use by the library."""
         old_preset = self._current_preset
         self._current_preset = self._get_preset(preset)
         if self._current_preset is not old_preset:
-            for callback in list(self._subscribers.values()):
-                callback()
+            self._notify()
+
+    def get_channel(self, channel: int) -> Channel:
+        """Return the object for a channel, always the same one.
+
+        Only for use by the library. Applications use channels.
+        """
+        if channel not in self._channels:
+            self._channels[channel] = Channel(self, channel, self._bridge)
+        return self._channels[channel]
 
     def _get_preset(self, preset: int) -> Preset:
         """Return the object for a preset, always the same one."""
