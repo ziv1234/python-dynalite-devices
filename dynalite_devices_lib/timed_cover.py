@@ -30,23 +30,31 @@ class TimedCover(Observable):
         self,
         area: Area,
         bridge: "DynaliteDevices",
-        presets: tuple[int, int, int],
-        poll_timer: float,
-        has_tilt: bool,
     ) -> None:
-        """Initialize the cover, with its open, close and stop presets."""
+        """Initialize the cover. It needs configure() before use."""
         super().__init__()
         self._area = area
         self._bridge = bridge
-        self._open_preset, self._close_preset, self._stop_preset = presets
-        self._poll_timer = poll_timer
-        self._has_tilt = has_tilt
+        self._open_preset = self._close_preset = self._stop_preset = 0
+        self._poll_timer = 0.0
+        self._has_tilt = False
         self._position = 0.0
         self._tilt = 0.0
         self._known = False
         self._motion = Motion.STOPPED
         # Called on every step, even if nothing changed. Only for the device
         self.on_step: Callable[[], None] | None = None
+
+    def configure(
+        self, presets: tuple[int, int, int], poll_timer: float, has_tilt: bool
+    ) -> None:
+        """Set the open, close and stop presets, and the settings that are not live.
+
+        Only for use by the library. The position is kept.
+        """
+        self._open_preset, self._close_preset, self._stop_preset = presets
+        self._poll_timer = poll_timer
+        self._has_tilt = has_tilt
 
     def __repr__(self) -> str:
         """Return a description for logs."""
@@ -205,7 +213,7 @@ class TimedCover(Observable):
         self._stepped(before)
 
     def release(self) -> None:
-        """Stop following the cover, when its device is dropped."""
+        """Stop following the cover, when it is dropped."""
         self._bridge.remove_timer_listener(self._step)
 
     def _step(self) -> None:

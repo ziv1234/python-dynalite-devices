@@ -61,6 +61,7 @@ async def test_channels(mock_gateway):
     mock_gateway.configure_dyn_dev(kids_room(channel={"1": {}}), 0)
     assert area.channels == {1: lamp}
     assert lamp.name == "Channel 1"
+    ignore_callbacks(mock_gateway)
 
 
 @pytest.mark.asyncio

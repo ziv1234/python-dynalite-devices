@@ -74,6 +74,7 @@ async def test_cover_of_area(mock_gateway):
     assert areas[12].cover is cover
     assert mock_gateway.dyn_dev.forget_device(device.unique_id)
     assert areas[12].cover is None
+    mock_gateway.update_dev_func.reset_mock()
 
 
 @pytest.mark.asyncio

@@ -78,12 +78,15 @@ async def test_presets_of_template(mock_gateway):
 @pytest.mark.asyncio
 async def test_renamed_preset(mock_gateway):
     """Test that a preset stays the same object, with its new name."""
-    mock_gateway.configure_dyn_dev(kids_room(preset=PRESETS), 2)
+    config = kids_room(preset=PRESETS)
+    [on_device, off_device] = mock_gateway.configure_dyn_dev(config, 2)
     preset = mock_gateway.dyn_dev.network.areas[12].presets[1]
     mock_gateway.configure_dyn_dev(
         kids_room(preset={"1": {dyn_const.CONF_NAME: "Bright"}}), 0
     )
     assert preset.name == "Bright"
+    # The renamed preset, and the one that is gone
+    await mock_gateway.check_updates([on_device, off_device])
     assert mock_gateway.dyn_dev.network.areas[12].presets == {1: preset}
 
 

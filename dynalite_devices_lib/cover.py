@@ -46,7 +46,7 @@ class DynaliteTimeCoverDevice(DynaliteMultiDevice):
     @property
     def has_tilt(self) -> bool:
         """Return whether cover supports tilt."""
-        return self._cover.has_tilt
+        return False
 
     @property
     def device_class(self) -> str:
@@ -92,11 +92,6 @@ class DynaliteTimeCoverDevice(DynaliteMultiDevice):
         # pylint: disable=unused-argument
         self._cover.send_stop()
 
-    def release_devices(self) -> None:
-        """Also stop the position timer, when this cover is dropped."""
-        self._cover.release()
-        super().release_devices()
-
     def listener(self, device: DynaliteBaseDevice, stop_fade: bool) -> None:
         """Update according to updates in underlying devices."""
         if device == self.get_device(1):
@@ -133,6 +128,11 @@ class DynaliteTimeCoverDevice(DynaliteMultiDevice):
 
 class DynaliteTimeCoverWithTiltDevice(DynaliteTimeCoverDevice):
     """Representation of a timed cover that uses up and down for tilt."""
+
+    @property
+    def has_tilt(self) -> bool:
+        """Return whether cover supports tilt."""
+        return True
 
     @property
     def current_cover_tilt_position(self) -> int:

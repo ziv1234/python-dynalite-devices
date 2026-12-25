@@ -111,8 +111,16 @@ class DynaliteDevices:
         new_device_func: Callable[[list[DynaliteBaseDevice]], None],
         update_device_func: Callable[[DynaliteBaseDevice | None], None],
         notification_func: Callable[[DynaliteNotification], None],
+        remove_device_func: Callable[[list[DynaliteBaseDevice]], None] | None = None,
     ) -> None:
-        """Initialize the system."""
+        """Initialize the system.
+
+        remove_device_func gets the devices that a new configuration does not
+        include anymore. It also gets a device that has to be replaced, just
+        before new_device_func gets the new one with the same unique ID. Without
+        it, these devices are kept, and they are unavailable while they are not
+        in the configuration.
+        """
         self._host = ""
         self._port = 0
         self.name = None  # public
@@ -125,6 +133,7 @@ class DynaliteDevices:
         self._new_device_func = new_device_func
         self._update_device_func = update_device_func
         self._notification_func = notification_func
+        self._remove_device_func = remove_device_func
         self._configured = False
         self.connected = False  # public
         # Areas that were asked for their preset after a reconnect and did not
@@ -150,9 +159,16 @@ class DynaliteDevices:
         self._added_temperature_panels: dict[
             PanelKey, DynalitePanelTemperatureDevice
         ] = {}
-        # presets and channels of each area in the last configure(), without
-        # the ones kept from older configs or found by autodiscovery
+        # self._area has the configured areas and everything found on the bus.
+        # These say which presets and channels of each area are which. The value
+        # of a found item is whether it was found with autodiscovery.
         self._configured_items: dict[int, dict[str, set[int]]] = {}
+        self._discovered: dict[int, dict[str, dict[int, bool]]] = {}
+        # last settings of areas that were removed, as devices may outlive them
+        self._removed_areas: dict[int, Any] = {}
+        self._covers: dict[int, TimedCover] = {}
+        # dropped devices whose state the ones that replace them take over
+        self._replaced: dict[str, Any] = {}
         self._temperature_poller = DynalitePanelTemperaturePoller()
 
     async def async_setup(self) -> bool:
@@ -166,10 +182,15 @@ class DynaliteDevices:
         return self.connected
 
     def configure(self, config: dict[str, Any]) -> None:
-        """Configure a Dynalite bridge."""
+        """Configure a Dynalite bridge.
+
+        When called again, the devices are brought in line with the new
+        configuration. See also remove_device_func.
+        """
         LOGGER.debug("bridge async_configure - %s", config)
-        self._configured = False
         configurator = DynaliteConfig(config)
+        self._configured = False
+        old_states = self._visible_states()
         # insert the global values
         self._host = configurator.host
         self._port = configurator.port
@@ -179,20 +200,13 @@ class DynaliteDevices:
         self._poll_timer = configurator.poll_timer
         self._default_fade = configurator.default_fade
         self._default_query_channel = configurator.default_query_channel
-        # keep the old values in case of a reconfigure, for auto discovery
-        old_area = self._area
-        self._area = configurator.area
-        self._configured_items = {
-            area: {
-                CONF_PRESET: set(area_config[CONF_PRESET]),
-                CONF_CHANNEL: set(area_config[CONF_CHANNEL]),
-            }
-            for area, area_config in self._area.items()
-        }
-        for area in old_area:
-            if area not in self._area:
-                self._area[area] = old_area[area]
         self._default_presets = configurator.default_presets
+        self._merge_areas(configurator.area)
+        self._temperature_panels = {
+            (panel_config[CONF_DEVICE_CODE], box): panel_config
+            for box, panel_config in configurator.temperature_panels.items()
+        }
+        removed = self._drop_devices() if self._remove_device_func else []
         # now register the channels and presets
         for area in self._area:
             for channel in self._area[area][CONF_CHANNEL]:
@@ -207,12 +221,152 @@ class DynaliteDevices:
         # register the time covers
         self.register_time_covers()
         # register the panel temperature sensors
-        self.register_temperature_panels(configurator.temperature_panels)
+        self.register_temperature_panels()
         # callback for all devices
+        if removed:
+            assert self._remove_device_func
+            self._remove_device_func(removed)
         if self._waiting_devices:
             self._new_device_func(self._waiting_devices)
             self._waiting_devices = []
+        self._replaced = {}
         self._configured = True
+        # and tell about the ones that were there before and look different now
+        new_states = self._visible_states()
+        for device, old_state in old_states.items():
+            if device in new_states and new_states[device] != old_state:
+                self.update_device(device)
+
+    def _merge_areas(self, configured: dict[int, Any]) -> None:
+        """Set the areas to the configured ones plus what was found on the bus."""
+        for area in self._configured_items:
+            if area in configured:
+                continue
+            self._removed_areas[area] = self._area[area]
+            # only the application's own areas need what it never got to see
+            for items in self._discovered.get(area, {}).values():
+                for item in [item for item in items if not items[item]]:
+                    del items[item]
+        self._configured_items = {
+            area: {conf: set(area_config[conf]) for conf in (CONF_PRESET, CONF_CHANNEL)}
+            for area, area_config in configured.items()
+        }
+        self._area = configured
+        discovered = self._discovered
+        self._discovered = {}
+        for area, area_items in discovered.items():
+            for conf, items in area_items.items():
+                for item, auto_discovered in items.items():
+                    if item not in self._configured_items.get(area, {}).get(conf, ()):
+                        self._add_discovered(area, conf, item, auto_discovered)
+
+    def _add_discovered(
+        self, area: int, conf: str, item: int, auto_discovered: bool = False
+    ) -> None:
+        """Add a preset or channel that was found on the bus, with default settings.
+
+        It is hidden without autodiscovery, and in an area with a template.
+        """
+        auto_discovered = auto_discovered or bool(self._auto_discover)
+        self.ensure_area(area)
+        area_config = self._area[area]
+        hidden = CONF_TEMPLATE in area_config or not auto_discovered
+        fade = area_config[CONF_FADE]
+        if conf == CONF_PRESET:
+            area_config[conf][item] = DynaliteConfig.configure_preset(
+                item, self._default_presets.get(item, {}), fade, hidden
+            )
+        else:
+            area_config[conf][item] = DynaliteConfig.configure_channel(
+                item, {}, fade, hidden
+            )
+        self._discovered.setdefault(area, {CONF_PRESET: {}, CONF_CHANNEL: {}})
+        self._discovered[area][conf][item] = auto_discovered
+
+    def _find_again(self, area: int, conf: str, item: int) -> None:
+        """Handle bus traffic for a device that is there already.
+
+        It may have been removed from the configuration. Then it is found again,
+        if autodiscovery would show it.
+        """
+        area_config = self._area.get(area, {})
+        if (
+            self._auto_discover
+            and item not in area_config.get(conf, {})
+            and CONF_TEMPLATE not in area_config
+        ):
+            self._add_discovered(area, conf, item)
+
+    def _drop_devices(self) -> list[DynaliteBaseDevice]:
+        """Drop the devices that have to go or be replaced, and return them.
+
+        The new configuration has to be set already. Hidden devices are dropped
+        too, but not returned, because the application does not know them.
+        """
+        dropped: list[DynaliteBaseDevice] = []
+        for conf, table in (
+            (CONF_CHANNEL, self._added_channels),
+            (CONF_PRESET, self._added_presets),
+        ):
+            for area in list(table):
+                items = self._area.get(area, {}).get(conf, {})
+                for item, device in list(table[area].items()):
+                    if item in items:
+                        hidden = bool(items[item].get(CONF_HIDDEN_ENTITY))
+                        category = items[item].get(CONF_CHANNEL_TYPE, device.category)
+                        if (hidden, category.lower()) == (
+                            device.hidden,
+                            device.category,
+                        ):
+                            continue
+                        self._replaced[device.unique_id] = device
+                    del table[area][item]
+                    dropped.append(device)
+                if not table[area]:
+                    del table[area]
+        for template, templates in (
+            (CONF_ROOM, self._added_room_switches),
+            (CONF_TIME_COVER, self._added_time_covers),
+        ):
+            for area, device in list(templates.items()):
+                area_config = self._area.get(area, {})
+                same_template = area_config.get(CONF_TEMPLATE) == template
+                if same_template and (
+                    template == CONF_ROOM
+                    or device.has_tilt == (area_config[CONF_TILT_TIME] != 0)
+                ):
+                    continue
+                del templates[area]
+                device.release_devices()
+                if template == CONF_TIME_COVER and not same_template:
+                    self._covers.pop(area).release()
+                dropped.append(device)
+        for key in set(self._added_temperature_panels) - set(self._temperature_panels):
+            dropped.append(self._added_temperature_panels.pop(key))
+        return [device for device in dropped if not device.hidden]
+
+    def _visible_states(self) -> dict[DynaliteBaseDevice, tuple[Any, ...]]:
+        """Return what an application sees of each device that it knows."""
+        tables: list[dict[Any, Any]] = [
+            *self._added_channels.values(),
+            *self._added_presets.values(),
+            self._added_room_switches,
+            self._added_time_covers,
+            self._added_temperature_panels,
+        ]
+        return {
+            device: (
+                device.available,
+                device.name,
+                device.area_name,
+                device.get_master_area,
+                getattr(device, "device_class", None),
+                getattr(device, "is_on", None),
+            )
+            for table in tables
+            for device in table.values()
+            if not device.hidden
+        }
 
     def request_area_states(self) -> None:
         """Ask for the preset and channel levels of every area, if active."""
@@ -226,69 +380,55 @@ class DynaliteDevices:
     def register_rooms(self) -> None:
         """Register the room switches from two normal presets each."""
         for area, area_config in self._area.items():
-            if area_config.get(CONF_TEMPLATE, "") == CONF_ROOM:
-                if area in self._added_room_switches:
-                    continue
-                new_device = DynaliteDualPresetSwitchDevice(area, self, False)
-                self._added_room_switches[area] = new_device
-                new_device.set_device(
-                    1, self._added_presets[area][area_config[CONF_ROOM_ON]]
-                )
-                new_device.set_device(
-                    2, self._added_presets[area][area_config[CONF_ROOM_OFF]]
-                )
-                self.register_new_device(new_device)
+            if area_config.get(CONF_TEMPLATE, "") != CONF_ROOM:
+                continue
+            presets = self._added_presets[area]
+            devices = {
+                1: presets[area_config[CONF_ROOM_ON]],
+                2: presets[area_config[CONF_ROOM_OFF]],
+            }
+            if area in self._added_room_switches:
+                self._added_room_switches[area].set_devices(devices)
+                continue
+            new_device = DynaliteDualPresetSwitchDevice(area, self, False)
+            new_device.set_devices(devices)
+            self._added_room_switches[area] = new_device
+            self.register_new_device(new_device)
 
     def register_time_covers(self) -> None:
         """Register the time covers from three presets and a channel each."""
         for area, area_config in self._area.items():
-            if area_config.get(CONF_TEMPLATE, "") == CONF_TIME_COVER:
-                if area in self._added_time_covers:
-                    continue
-                has_tilt = area_config[CONF_TILT_TIME] != 0
-                cover = TimedCover(
-                    self.get_area(area),
-                    self,
-                    (
-                        area_config[CONF_OPEN_PRESET],
-                        area_config[CONF_CLOSE_PRESET],
-                        area_config[CONF_STOP_PRESET],
-                    ),
-                    self._poll_timer,
-                    has_tilt,
-                )
-                device_class = (
-                    DynaliteTimeCoverWithTiltDevice
-                    if has_tilt
-                    else DynaliteTimeCoverDevice
-                )
-                new_device = device_class(area, self, cover, False)
-                self._added_time_covers[area] = new_device
-                new_device.set_device(
-                    1, self._added_presets[area][area_config[CONF_OPEN_PRESET]]
-                )
-                new_device.set_device(
-                    2, self._added_presets[area][area_config[CONF_CLOSE_PRESET]]
-                )
-                new_device.set_device(
-                    3, self._added_presets[area][area_config[CONF_STOP_PRESET]]
-                )
-                if area_config[CONF_CHANNEL_COVER] != 0:
-                    channel_device = self._added_channels[area][
-                        area_config[CONF_CHANNEL_COVER]
-                    ]
-                    new_device.set_device(4, channel_device)
-                self.register_new_device(new_device)
+            if area_config.get(CONF_TEMPLATE, "") != CONF_TIME_COVER:
+                continue
+            presets = (
+                area_config[CONF_OPEN_PRESET],
+                area_config[CONF_CLOSE_PRESET],
+                area_config[CONF_STOP_PRESET],
+            )
+            has_tilt = area_config[CONF_TILT_TIME] != 0
+            if area not in self._covers:
+                self._covers[area] = TimedCover(self.get_area(area), self)
+            cover = self._covers[area]
+            cover.configure(presets, self._poll_timer, has_tilt)
+            devices = {
+                num: self._added_presets[area][preset]
+                for num, preset in enumerate(presets, 1)
+            }
+            if area_config[CONF_CHANNEL_COVER] != 0:
+                devices[4] = self._added_channels[area][area_config[CONF_CHANNEL_COVER]]
+            if area in self._added_time_covers:
+                self._added_time_covers[area].set_devices(devices)
+                continue
+            device_class = (
+                DynaliteTimeCoverWithTiltDevice if has_tilt else DynaliteTimeCoverDevice
+            )
+            new_device = device_class(area, self, cover, False)
+            new_device.set_devices(devices)
+            self._added_time_covers[area] = new_device
+            self.register_new_device(new_device)
 
-    def register_temperature_panels(
-        self, temperature_panels: dict[int, dict[str, Any]]
-    ) -> None:
+    def register_temperature_panels(self) -> None:
         """Register the panel temperature sensors and set which ones are polled."""
-        old_keys = set(self._temperature_panels)
-        self._temperature_panels = {
-            (panel_config[CONF_DEVICE_CODE], box): panel_config
-            for box, panel_config in temperature_panels.items()
-        }
         for key, panel_config in self._temperature_panels.items():
             if key in self._added_temperature_panels:
                 self._added_temperature_panels[key].set_state_type(
@@ -302,10 +442,6 @@ class DynaliteDevices:
             self._added_temperature_panels[key] = new_device
             self.register_new_device(new_device)
         self._temperature_poller.set_panels(self._polled_temperature_panels())
-        # panels that are no longer configured become unavailable
-        for key in old_keys - set(self._temperature_panels):
-            if key in self._added_temperature_panels:
-                self.update_device(self._added_temperature_panels[key])
 
     def _polled_temperature_panels(self) -> list[DynalitePanelTemperatureDevice]:
         """Return the devices of the configured panels, in a stable order."""
@@ -348,7 +484,10 @@ class DynaliteDevices:
         ):
             for area, device in templates.items():
                 if device.unique_id == unique_id:
-                    self._forget_template(template, templates, area)
+                    del templates[area]
+                    device.release_devices()
+                    if template == CONF_TIME_COVER:
+                        self._covers.pop(area).release()
                     return True
         for key, panel in self._added_temperature_panels.items():
             if panel.unique_id == unique_id:
@@ -377,22 +516,13 @@ class DynaliteDevices:
         del table[area][item]
         if not table[area]:
             del table[area]
-        if item not in self._configured_items.get(area, {}).get(conf, set()):
-            self._area.get(area, {}).get(conf, {}).pop(item, None)
+        if self._discovered.get(area, {}).get(conf, {}).pop(item, None) is not None:
+            del self._area[area][conf][item]
+            if not any(self._discovered[area].values()):
+                del self._discovered[area]
+                if area not in self._configured_items:
+                    del self._area[area]
         return True
-
-    def _forget_template(
-        self, template: str, templates: dict[int, Any], area: int
-    ) -> None:
-        """Forget a room switch or time cover and detach it from its devices."""
-        device = templates.pop(area)
-        device.release_devices()
-        area_config = self._area.get(area, {})
-        if (
-            area not in self._configured_items
-            and area_config.get(CONF_TEMPLATE) == template
-        ):
-            del area_config[CONF_TEMPLATE]
 
     def register_new_device(self, device: DynaliteBaseDevice) -> None:
         """Register a new device and group all the ones prior to CONFIGURED event together."""
@@ -514,22 +644,14 @@ class DynaliteDevices:
         LOGGER.debug("create_preset_if_new - area=%s preset=%s", area, preset)
         # if already configured, ignore
         if self._added_presets.get(area, {}).get(preset, False):
+            self._find_again(area, CONF_PRESET, preset)
             return
-        self.ensure_area(area)
-        area_config = self._area[area]
-        if preset not in area_config[CONF_PRESET]:
-            area_config[CONF_PRESET][preset] = DynaliteConfig.configure_preset(
-                preset,
-                self._default_presets.get(preset, {}),
-                area_config[CONF_FADE],
-                CONF_TEMPLATE in area_config or not self._auto_discover,
-            )
-            # if the area is a template is a template, new presets should be hidden
-            if area_config.get(CONF_TEMPLATE, False):
-                area_config[CONF_PRESET][preset][CONF_HIDDEN_ENTITY] = True
-        hidden = area_config[CONF_PRESET][preset].get(CONF_HIDDEN_ENTITY, False)
+        if preset not in self._area.get(area, {}).get(CONF_PRESET, {}):
+            self._add_discovered(area, CONF_PRESET, preset)
+        hidden = self._area[area][CONF_PRESET][preset].get(CONF_HIDDEN_ENTITY, False)
         new_device = DynalitePresetSwitchDevice(area, preset, self, hidden)
-        new_device.set_level(0)
+        old_device = self._replaced.pop(new_device.unique_id, None)
+        new_device.set_level(1 if old_device and old_device.is_on else 0)
         self.register_new_device(new_device)
         if area not in self._added_presets:
             self._added_presets[area] = {}
@@ -556,7 +678,7 @@ class DynaliteDevices:
         self.get_area(area).preset_recalled(preset)
         # If active is set to full, query all channels in the area
         if self._active == ACTIVE_ON:
-            for channel in self._area[area].get(CONF_CHANNEL, {}):
+            for channel in self._area.get(area, {}).get(CONF_CHANNEL, {}):
                 self.request_channel_level(area, channel)
 
     def create_channel_if_new(self, area: int, channel: int) -> None:
@@ -564,33 +686,29 @@ class DynaliteDevices:
         LOGGER.debug("create_channel_if_new - area=%s, channel=%s", area, channel)
         # if already configured, ignore
         if self._added_channels.get(area, {}).get(channel, False):
+            self._find_again(area, CONF_CHANNEL, channel)
             return
-        self.ensure_area(area)
-        area_config = self._area[area]
-        if channel not in area_config[CONF_CHANNEL]:
-            area_config[CONF_CHANNEL][channel] = DynaliteConfig.configure_channel(
-                channel,
-                {},
-                area_config[CONF_FADE],
-                CONF_TEMPLATE in area_config or not self._auto_discover,
-            )
-        channel_config = area_config[CONF_CHANNEL][channel]
+        if channel not in self._area.get(area, {}).get(CONF_CHANNEL, {}):
+            self._add_discovered(area, CONF_CHANNEL, channel)
+        channel_config = self._area[area][CONF_CHANNEL][channel]
         LOGGER.debug("create_channel_if_new - channel_config=%s", channel_config)
         channel_type = channel_config.get(
             CONF_CHANNEL_TYPE, DEFAULT_CHANNEL_TYPE
         ).lower()
         hidden = channel_config.get(CONF_HIDDEN_ENTITY, False)
         if channel_type == "light":
-            new_device: DynaliteBaseDevice = DynaliteChannelLightDevice(
-                area, channel, self, hidden
+            new_device: DynaliteChannelLightDevice | DynaliteChannelSwitchDevice = (
+                DynaliteChannelLightDevice(area, channel, self, hidden)
             )
-            self.register_new_device(new_device)
         elif channel_type == "switch":
             new_device = DynaliteChannelSwitchDevice(area, channel, self, hidden)
-            self.register_new_device(new_device)
         else:
             LOGGER.info("unknown chnanel type %s - ignoring", channel_type)
             return
+        old_device = self._replaced.pop(new_device.unique_id, None)
+        if old_device:
+            new_device.update_level(old_device.level, old_device.level)
+        self.register_new_device(new_device)
         if area not in self._added_channels:
             self._added_channels[area] = {}
         self._added_channels[area][channel] = new_device
@@ -691,7 +809,7 @@ class DynaliteDevices:
         self, area: int, channel: int, level: float, fade: float
     ) -> None:
         """Set the level for a channel, always with its configured fade."""
-        fade = self._area[area][CONF_CHANNEL][channel][CONF_FADE]
+        fade = self._settings(area)[CONF_CHANNEL][channel][CONF_FADE]
         self.fade_channel(area, channel, level, fade)
 
     def fade_channel(self, area: int, channel: int, level: float, fade: float) -> None:
@@ -742,13 +860,9 @@ class DynaliteDevices:
 
     def get_cover(self, area: int) -> TimedCover | None:
         """Return the timed cover of an area, if it is configured as one."""
-        device = self._added_time_covers.get(area)
-        if (
-            device is None
-            or self._area.get(area, {}).get(CONF_TEMPLATE) != CONF_TIME_COVER
-        ):
+        if self._area.get(area, {}).get(CONF_TEMPLATE) != CONF_TIME_COVER:
             return None
-        return device.cover
+        return self._covers.get(area)
 
     def get_panel(self, device_code: int, box: int) -> Panel:
         """Return the object for a physical panel, always the same one."""
@@ -757,10 +871,25 @@ class DynaliteDevices:
             self._panels[key] = Panel(device_code, box, self)
         return self._panels[key]
 
+    def _item_numbers(self, area: int, conf: str) -> list[int]:
+        """Return the configured and auto-discovered presets or channels."""
+        discovered = self._discovered.get(area, {}).get(conf, {})
+        return sorted(
+            item
+            for item in self._area.get(area, {}).get(conf, {})
+            if discovered.get(item, True)
+        )
+
     @property
     def area_numbers(self) -> list[int]:
         """Return the numbers of the areas that are configured or discovered."""
-        return sorted(self._area)
+        return sorted(
+            area
+            for area in self._area
+            if area in self._configured_items
+            or self._item_numbers(area, CONF_PRESET)
+            or self._item_numbers(area, CONF_CHANNEL)
+        )
 
     @property
     def panel_keys(self) -> list[PanelKey]:
@@ -769,41 +898,45 @@ class DynaliteDevices:
 
     def get_preset_numbers(self, area: int) -> list[int]:
         """Return the numbers of an area's configured or discovered presets."""
-        return sorted(self._area.get(area, {}).get(CONF_PRESET, {}))
+        return self._item_numbers(area, CONF_PRESET)
 
     def get_channel_numbers(self, area: int) -> list[int]:
         """Return the numbers of an area's configured or discovered channels."""
-        return sorted(self._area.get(area, {}).get(CONF_CHANNEL, {}))
+        return self._item_numbers(area, CONF_CHANNEL)
 
     def check_connected(self) -> None:
         """Raise an error if a command could not be sent now."""
         if self._resetting or not self.connected:
             raise NotConnectedError("Not connected to the Dynalite gateway")
 
+    def _settings(self, area: int) -> dict[str, Any]:
+        """Return the settings of an area, or the last ones if it was removed."""
+        return self._area.get(area) or self._removed_areas.get(area, {})
+
     def get_area_name(self, area: int) -> str:
         """Return the name of an area."""
-        return self._area[area][CONF_NAME]
+        return self._settings(area).get(CONF_NAME, f"Area {area}")
 
     def get_channel_name(self, area: int, channel: int) -> str:
         """Return the name of a channel."""
-        area_name = self._area.get(area, {}).get(CONF_NAME, f"Area {area}")
+        area_name = self.get_area_name(area)
         return f"{area_name} {self.get_channel_item_name(area, channel)}"
 
     def get_channel_item_name(self, area: int, channel: int) -> str:
         """Return the name of a channel, without its area."""
-        channels = self._area.get(area, {}).get(CONF_CHANNEL, {})
+        channels = self._settings(area).get(CONF_CHANNEL, {})
         return channels.get(channel, {}).get(CONF_NAME, f"Channel {channel}")
 
     def get_channel_fade(self, area: int, channel: int) -> float:
         """Return the fade of a channel."""
         try:
-            return self._area[area][CONF_CHANNEL][channel][CONF_FADE]
+            return self._settings(area)[CONF_CHANNEL][channel][CONF_FADE]
         except KeyError:
             return self._default_fade
 
     def get_preset_name(self, area: int, preset: int) -> str:
         """Return the name of a preset."""
-        area_name = self._area.get(area, {}).get(CONF_NAME, f"Area {area}")
+        area_name = self.get_area_name(area)
         preset_name = self.get_preset_item_name(area, preset)
         if area_name == preset_name:
             return preset_name
@@ -811,38 +944,38 @@ class DynaliteDevices:
 
     def get_preset_item_name(self, area: int, preset: int) -> str:
         """Return the name of a preset, without its area."""
-        presets = self._area.get(area, {}).get(CONF_PRESET, {})
+        presets = self._settings(area).get(CONF_PRESET, {})
         return presets.get(preset, {}).get(CONF_NAME, f"Preset {preset}")
 
     def get_preset_fade(self, area: int, preset: int) -> float:
         """Return the fade of a preset."""
         try:
-            return self._area[area][CONF_PRESET][preset][CONF_FADE]
+            return self._settings(area)[CONF_PRESET][preset][CONF_FADE]
         except KeyError:
             return self._default_fade
 
     def get_multi_name(self, area: int) -> str:
         """Return the name of a multi-device."""
-        return self._area[area][CONF_NAME]
+        return self.get_area_name(area)
 
     def get_device_class(self, area: int) -> str:
         """Return the class for a blind."""
         try:
-            return self._area[area][CONF_DEVICE_CLASS]
+            return self._settings(area)[CONF_DEVICE_CLASS]
         except KeyError:
             return DEFAULT_COVER_CLASS
 
     def get_cover_duration(self, area: int) -> float:
         """Return the class for a blind."""
         try:
-            return self._area[area][CONF_DURATION]
+            return self._settings(area)[CONF_DURATION]
         except KeyError:
             return 60
 
     def get_cover_tilt_duration(self, area: int) -> float:
         """Return the class for a blind."""
         try:
-            return self._area[area][CONF_TILT_TIME]
+            return self._settings(area)[CONF_TILT_TIME]
         except KeyError:
             return 0
 
@@ -857,9 +990,8 @@ class DynaliteDevices:
 
     def get_master_area(self, area: int) -> str:
         """Get the master area when combining entities from different Dynet areas to the same area."""
-        assert area in self._area
-        area_config = self._area[area]
-        master_area = area_config[CONF_NAME]
+        area_config = self._settings(area)
+        master_area = self.get_area_name(area)
         if CONF_AREA_OVERRIDE in area_config:
             override_area = area_config[CONF_AREA_OVERRIDE]
             master_area = override_area if override_area.lower() != CONF_NONE else ""

@@ -103,8 +103,12 @@ async def test_forget_device_of_removed_area(mock_gateway):
     )
     assert await mock_gateway.async_setup_dyn_dev()
     await mock_gateway.check_single_update(None)
-    # area 2 is removed from the config, its devices are kept
+    # area 2 is removed from the config, its devices are kept but unavailable
     mock_gateway.configure_dyn_dev(area_config(area_1), 0)
+    await mock_gateway.check_updates([channel_3, preset_2])
+    assert not channel_3.available
+    assert not preset_2.available
+    assert channel_3.name == "Two Channel 3"
     dyn_dev = mock_gateway.dyn_dev
     assert dyn_dev.forget_device(channel_3.unique_id)
     assert dyn_dev.forget_device(preset_2.unique_id)
@@ -128,6 +132,7 @@ async def test_forget_device_of_removed_area_traffic(mock_gateway):
     assert await mock_gateway.async_setup_dyn_dev()
     await mock_gateway.check_single_update(None)
     mock_gateway.configure_dyn_dev(area_config({}), 0)
+    await mock_gateway.check_updates([channel_3, preset_2])
     assert mock_gateway.dyn_dev.forget_device(channel_3.unique_id)
     assert mock_gateway.dyn_dev.forget_device(preset_2.unique_id)
     # without autodiscover, it is created hidden and not announced
@@ -141,13 +146,14 @@ async def test_forget_device_of_removed_area_traffic(mock_gateway):
 async def test_forget_device_of_removed_area_autodiscover(mock_gateway):
     """Test that bus traffic announces a forgotten device with autodiscover."""
     area_2 = {"2": {dyn_const.CONF_CHANNEL: {"3": {}}}}
-    [channel_3, _] = mock_gateway.configure_dyn_dev(
+    [channel_3, preset_1] = mock_gateway.configure_dyn_dev(
         area_config(area_2, **{dyn_const.CONF_AUTO_DISCOVER: True}), 2
     )
     assert await mock_gateway.async_setup_dyn_dev()
     await mock_gateway.check_single_update(None)
     config = area_config({}, **{dyn_const.CONF_AUTO_DISCOVER: True})
     mock_gateway.configure_dyn_dev(config, 0)
+    await mock_gateway.check_updates([channel_3, preset_1])
     assert mock_gateway.dyn_dev.forget_device(channel_3.unique_id)
     mock_gateway.configure_dyn_dev(config, 0)
     await receive_channel(mock_gateway, 2, 3, 1.0)
@@ -210,10 +216,10 @@ async def test_forget_room_switch_of_removed_area(mock_gateway):
     assert await mock_gateway.async_setup_dyn_dev()
     await mock_gateway.check_single_update(None)
     mock_gateway.configure_dyn_dev(area_config({}), 0)
-    assert room.available  # the settings of a removed area are kept
+    await mock_gateway.check_single_update(room)
+    assert not room.available
     dyn_dev = mock_gateway.dyn_dev
     assert dyn_dev.forget_device(room.unique_id)
-    assert not room.available
     # its presets are no longer used, but are still hidden
     assert dyn_dev.forget_device("dynalite_area_2_preset_1")
     mock_gateway.configure_dyn_dev(area_config({}), 0)
