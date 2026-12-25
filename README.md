@@ -47,7 +47,7 @@ An `Area` has a `number` and a `name`. A `Panel` is a physical panel, with a
 object, and its name follows the configuration. `unique_id` and `name` are
 unchanged.
 
-## Areas, presets and channels
+## Areas, presets, channels and panels
 
 `DynaliteDevices.network` describes the Dynet network itself, instead of the
 devices made from it. It uses the same connection and configuration, and is the
@@ -67,6 +67,11 @@ channel.level  # 0.0 to 1.0, or None if not known yet
 await channel.set_level(0.5)  # with the configured fade
 await channel.set_level(0.5, fade=2)  # in 2 seconds, up to 5.1
 unsubscribe = channel.subscribe(on_change)  # when level changes
+
+panel = devices.network.panels[0xFD, 5]  # by device code and box
+panel.temperature  # in degrees Celsius, or None if not known yet
+panel.responding  # False after 3 unanswered requests in a row
+unsubscribe = panel.subscribe(on_change)  # when either changes
 ```
 
 `areas`, `presets` and `channels` hold what is configured or was discovered.
@@ -74,6 +79,8 @@ Unlike the devices, `recall_preset` and `set_level` raise `NotConnectedError` wh
 there is no connection to the gateway, instead of queueing the command. Recalling
 a preset does not change `level`: the levels in a preset are stored in the
 Dynalite devices, so they are only known once a channel reports its level.
+`panels` holds the panels configured for panel temperatures, polled as described
+above.
 
 ## Forgetting a device
 
