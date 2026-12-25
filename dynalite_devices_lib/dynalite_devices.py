@@ -63,7 +63,7 @@ from .dynalitebase import DynaliteBaseDevice
 from .dynet import DynetPacket
 from .event import DynetEvent
 from .light import DynaliteChannelLightDevice
-from .network import Area, Panel
+from .network import Area, DynetNetwork, NotConnectedError, Panel
 from .switch import (
     DynaliteChannelSwitchDevice,
     DynaliteDualPresetSwitchDevice,
@@ -142,6 +142,7 @@ class DynaliteDevices:
         self._dynalite = Dynalite(broadcast_func=self.handle_event)
         self._resetting = False
         self._default_presets: dict[int, Any] = {}
+        self.network = DynetNetwork(self)  # public
         self._areas: dict[int, Area] = {}
         self._panels: dict[PanelKey, Panel] = {}
         self._temperature_panels: dict[PanelKey, dict[str, Any]] = {}
@@ -541,6 +542,7 @@ class DynaliteDevices:
             else:
                 device.set_level(0)
             self.update_device(device)
+        self.get_area(area).preset_recalled(preset)
         # If active is set to full, query all channels in the area
         if self._active == ACTIVE_ON:
             for channel in self._area[area].get(CONF_CHANNEL, {}):
@@ -724,6 +726,20 @@ class DynaliteDevices:
         if key not in self._panels:
             self._panels[key] = Panel(device_code, box, self)
         return self._panels[key]
+
+    @property
+    def area_numbers(self) -> list[int]:
+        """Return the numbers of the areas that are configured or discovered."""
+        return sorted(self._area)
+
+    def get_preset_numbers(self, area: int) -> list[int]:
+        """Return the numbers of an area's configured or discovered presets."""
+        return sorted(self._area.get(area, {}).get(CONF_PRESET, {}))
+
+    def check_connected(self) -> None:
+        """Raise an error if a command could not be sent now."""
+        if self._resetting or not self.connected:
+            raise NotConnectedError("Not connected to the Dynalite gateway")
 
     def get_area_name(self, area: int) -> str:
         """Return the name of an area."""
