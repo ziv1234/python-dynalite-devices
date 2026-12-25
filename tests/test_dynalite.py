@@ -778,3 +778,38 @@ async def test_late_report_after_reconnect_notifies(mock_gateway):
         await _reconnect_and_ask(mock_gateway)
     await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
     assert _presets(mock_gateway) == [(1, 4)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("area", "preset", "fade"), [(300, 1, 0), (1, 1, 1400)])
+async def test_command_that_does_not_fit(mock_gateway, area, preset, fade):
+    """Test that a command that can't be sent does not block the ones after it."""
+    mock_gateway.configure_dyn_dev({dyn_const.CONF_ACTIVE: False}, 0)
+    assert await mock_gateway.async_setup_dyn_dev()
+    with pytest.raises(ValueError, match="does not fit"):
+        mock_gateway.dyn_dev.select_preset(area, preset, fade)
+    mock_gateway.dyn_dev.select_preset(1, 4, 0)
+    await mock_gateway.check_single_write(
+        DynetPacket.select_area_preset_packet(1, 4, 0)
+    )
+    # Only the second one is announced
+    await mock_gateway.check_notifications([preset_notification(1, 4)])
+    mock_gateway.update_dev_func.reset_mock()
+
+
+@pytest.mark.asyncio
+async def test_query_that_does_not_fit(mock_gateway, caplog):
+    """Test that an area that can't exist does not block setup or other areas."""
+    mock_gateway.configure_dyn_dev(
+        {
+            dyn_const.CONF_ACTIVE: dyn_const.ACTIVE_INIT,
+            dyn_const.CONF_AREA: {
+                area: {dyn_const.CONF_NO_DEFAULT: True} for area in ("300", "1")
+            },
+        },
+        0,
+    )
+    assert await mock_gateway.async_setup_dyn_dev()
+    await mock_gateway.check_writes([DynetPacket.request_area_preset_packet(1, 1)])
+    assert caplog.text.count("Not sending a query") == 1
+    await mock_gateway.check_single_update(None)
