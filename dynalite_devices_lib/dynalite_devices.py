@@ -74,6 +74,7 @@ from .temperature import (
     DynalitePanelTemperaturePoller,
     decode_temperature,
 )
+from .timed_cover import TimedCover
 
 # A temperature panel is identified by its device code and box
 PanelKey = tuple[int, int]
@@ -244,14 +245,24 @@ class DynaliteDevices:
             if area_config.get(CONF_TEMPLATE, "") == CONF_TIME_COVER:
                 if area in self._added_time_covers:
                     continue
-                if area_config[CONF_TILT_TIME] == 0:
-                    new_device = DynaliteTimeCoverDevice(
-                        area, self, self._poll_timer, False
-                    )
-                else:
-                    new_device = DynaliteTimeCoverWithTiltDevice(
-                        area, self, self._poll_timer, False
-                    )
+                has_tilt = area_config[CONF_TILT_TIME] != 0
+                cover = TimedCover(
+                    self.get_area(area),
+                    self,
+                    (
+                        area_config[CONF_OPEN_PRESET],
+                        area_config[CONF_CLOSE_PRESET],
+                        area_config[CONF_STOP_PRESET],
+                    ),
+                    self._poll_timer,
+                    has_tilt,
+                )
+                device_class = (
+                    DynaliteTimeCoverWithTiltDevice
+                    if has_tilt
+                    else DynaliteTimeCoverDevice
+                )
+                new_device = device_class(area, self, cover, False)
                 self._added_time_covers[area] = new_device
                 new_device.set_device(
                     1, self._added_presets[area][area_config[CONF_OPEN_PRESET]]
@@ -728,6 +739,16 @@ class DynaliteDevices:
         if area not in self._areas:
             self._areas[area] = Area(area, self)
         return self._areas[area]
+
+    def get_cover(self, area: int) -> TimedCover | None:
+        """Return the timed cover of an area, if it is configured as one."""
+        device = self._added_time_covers.get(area)
+        if (
+            device is None
+            or self._area.get(area, {}).get(CONF_TEMPLATE) != CONF_TIME_COVER
+        ):
+            return None
+        return device.cover
 
     def get_panel(self, device_code: int, box: int) -> Panel:
         """Return the object for a physical panel, always the same one."""
