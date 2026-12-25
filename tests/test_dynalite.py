@@ -689,6 +689,97 @@ async def test_dynalite_dynet2_wait_cancelled_on_disconnect(
     assert dynalite._dynet2_wait is None
 
 
+async def _reconnect_and_ask(mock_gateway):
+    """Set up two areas, lose the connection, and wait for the new queries."""
+    mock_gateway.configure_dyn_dev(
+        {
+            dyn_const.CONF_ACTIVE: dyn_const.ACTIVE_INIT,
+            dyn_const.CONF_AREA: {"1": {}, "2": {}},
+        },
+        4,
+    )
+    assert await mock_gateway.async_setup_dyn_dev()
+    queries = [DynetPacket.request_area_preset_packet(area, 1) for area in (1, 2)]
+    await mock_gateway.check_writes(queries)
+    with patch("dynalite_devices_lib.dynalite.CONNECTION_RETRY_DELAY", 0.1):
+        await mock_gateway.shutdown()
+        await asyncio.sleep(0.05)
+        await mock_gateway.async_setup_server()
+        await asyncio.sleep(0.2)
+    await mock_gateway.check_writes(queries)
+    mock_gateway.update_dev_func.reset_mock()
+
+
+def _presets(mock_gateway):
+    """Return the (area, preset) of the notifications since the last time."""
+    presets = [
+        (call.args[0].data[dyn_const.CONF_AREA], call.args[0].data["preset"])
+        for call in mock_gateway.notification_func.mock_calls
+        if call.args[0].notification == dyn_const.NOTIFICATION_PRESET
+    ]
+    mock_gateway.notification_func.reset_mock()
+    mock_gateway.update_dev_func.reset_mock()
+    return presets
+
+
+@pytest.mark.asyncio
+async def test_reports_at_setup_notify(mock_gateway):
+    """Test that the answers to the first queries are notified, as always."""
+    mock_gateway.configure_dyn_dev(
+        {
+            dyn_const.CONF_ACTIVE: dyn_const.ACTIVE_INIT,
+            dyn_const.CONF_AREA: {"1": {}},
+        },
+        2,
+    )
+    assert await mock_gateway.async_setup_dyn_dev()
+    await mock_gateway.check_single_write(DynetPacket.request_area_preset_packet(1, 1))
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
+    assert _presets(mock_gateway) == [(1, 4)]
+
+
+@pytest.mark.asyncio
+async def test_reports_after_reconnect_do_not_notify(mock_gateway):
+    """Test that the answers after a reconnect only update the state."""
+    await _reconnect_and_ask(mock_gateway)
+    # A press while the answers come in is still one
+    await mock_gateway.receive(DynetPacket.select_area_preset_packet(1, 1, 0))
+    assert _presets(mock_gateway) == [(1, 1)]
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
+    assert _presets(mock_gateway) == []
+    switches = mock_gateway.dyn_dev._added_presets[1]
+    assert (switches[1].is_on, switches[4].is_on) == (False, True)
+    # Only the first report of each area is an answer
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
+    assert _presets(mock_gateway) == [(1, 4)]
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(2, 1))
+    assert _presets(mock_gateway) == []
+    # Nor is one for an area that was not asked
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(3, 1))
+    assert _presets(mock_gateway) == [(3, 1)]
+
+
+@pytest.mark.asyncio
+async def test_requested_report_after_reconnect_notifies(mock_gateway):
+    """Test that the answer to a request of the application is notified."""
+    await _reconnect_and_ask(mock_gateway)
+    mock_gateway.dyn_dev.request_area_preset(1, None)
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
+    assert _presets(mock_gateway) == [(1, 4)]
+
+
+@pytest.mark.asyncio
+async def test_late_report_after_reconnect_notifies(mock_gateway):
+    """Test that an area that does not answer does not hide a much later report."""
+    with (
+        patch("dynalite_devices_lib.dynalite_devices.REPORT_TIMEOUT", 0),
+        patch("dynalite_devices_lib.dynalite_devices.MESSAGE_DELAY", 0),
+    ):
+        await _reconnect_and_ask(mock_gateway)
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
+    assert _presets(mock_gateway) == [(1, 4)]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("area", "preset", "fade"), [(300, 1, 0), (1, 1, 1400)])
 async def test_command_that_does_not_fit(mock_gateway, area, preset, fade):

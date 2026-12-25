@@ -108,7 +108,11 @@ class DynetInbound:
         preset = packet.data[0] + 1
         return DynetEvent(
             event_type=EVENT_PRESET,
-            data={CONF_AREA: packet.area, CONF_PRESET: preset},
+            data={
+                CONF_AREA: packet.area,
+                CONF_PRESET: preset,
+                CONF_ACTION: CONF_ACTION_REPORT,
+            },
         )
 
     @staticmethod
