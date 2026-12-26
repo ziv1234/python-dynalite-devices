@@ -212,14 +212,20 @@ class DynaliteDevices:
             self._waiting_devices = []
         self._configured = True
 
-    def request_area_states(self) -> None:
-        """Ask for the preset and channel levels of every area, if active."""
+    def request_area_states(self, after_reconnect: bool = False) -> None:
+        """Ask for the preset and channel levels of every area, if active.
+
+        After a reconnect, the queries are only for that connection. If it is
+        lost as well, the next one asks for everything again.
+        """
         if self._active not in [ACTIVE_INIT, ACTIVE_ON]:
             return
         for area in self._area:
-            self.request_area_preset(area, self._area[area][CONF_QUERY_CHANNEL])
+            self._dynalite.request_area_preset(
+                area, self._area[area][CONF_QUERY_CHANNEL], after_reconnect
+            )
             for channel in self._area[area][CONF_CHANNEL]:
-                self.request_channel_level(area, channel)
+                self._dynalite.request_channel_level(area, channel, after_reconnect)
 
     def register_rooms(self) -> None:
         """Register the room switches from two normal presets each."""
@@ -423,14 +429,13 @@ class DynaliteDevices:
             if self._was_disconnected:
                 # Things may have changed while we couldn't hear the bus
                 self._was_disconnected = False
-                self.request_area_states()
+                self.request_area_states(after_reconnect=True)
                 self._await_reports()
         elif event.event_type == EVENT_DISCONNECTED:
             LOGGER.debug("Received DISCONNECTED message")
             self.connected = False
             self._temperature_poller.stop()
             self._was_disconnected = True
-            self._awaited_reports.clear()
             self.update_device()
         elif event.event_type == EVENT_PRESET:
             LOGGER.debug("Received PRESET message")
@@ -464,7 +469,12 @@ class DynaliteDevices:
             )
 
     def _await_reports(self) -> None:
-        """Expect the areas to answer the queries that follow a reconnect."""
+        """Expect the areas to answer the queries that follow a reconnect.
+
+        Any that are still expected are from the last connection. They are not
+        forgotten when that is lost, as what was read before may be handled later.
+        """
+        self._awaited_reports = set()
         if self._active not in [ACTIVE_INIT, ACTIVE_ON]:
             return
         self._awaited_reports = set(self._area)
@@ -476,7 +486,8 @@ class DynaliteDevices:
     def _is_awaited_report(self, event: DynetEvent) -> bool:
         """Return whether this is an area's answer to the query after a reconnect.
 
-        Nobody selected a preset then, so the application is not notified.
+        Nobody selected a preset then, so the application is not notified. If it
+        asks as well, the area answers both queries, so one answer is left for it.
         """
         assert event.data
         area = event.data[CONF_AREA]
@@ -682,8 +693,6 @@ class DynaliteDevices:
 
     def request_area_preset(self, area: int, query_channel: int | None) -> None:
         """Send a request to an area to report the preset."""
-        # The application gets to hear the answer to its own request
-        self._awaited_reports.discard(area)
         if query_channel is None:
             if area in self._area:
                 query_channel = self._area[area][CONF_QUERY_CHANNEL]
