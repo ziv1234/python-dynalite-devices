@@ -436,7 +436,6 @@ class DynaliteDevices:
             self.connected = False
             self._temperature_poller.stop()
             self._was_disconnected = True
-            self._awaited_reports.clear()
             self.update_device()
         elif event.event_type == EVENT_PRESET:
             LOGGER.debug("Received PRESET message")
@@ -470,7 +469,12 @@ class DynaliteDevices:
             )
 
     def _await_reports(self) -> None:
-        """Expect the areas to answer the queries that follow a reconnect."""
+        """Expect the areas to answer the queries that follow a reconnect.
+
+        Any that are still expected are from the last connection. They are not
+        forgotten when that is lost, as what was read before may be handled later.
+        """
+        self._awaited_reports = set()
         if self._active not in [ACTIVE_INIT, ACTIVE_ON]:
             return
         self._awaited_reports = set(self._area)

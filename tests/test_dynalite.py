@@ -821,6 +821,25 @@ async def test_reconnect_twice_asks_once(mock_gateway_with_delay):
 
 
 @pytest.mark.asyncio
+async def test_answers_when_connection_drops_do_not_notify(mock_gateway):
+    """Test answers that are read together just before the connection is lost.
+
+    Packets that are read together are handled one by one, so the last ones are
+    handled after the disconnect.
+    """
+    await _setup_and_reconnect(mock_gateway)
+    reader = mock_gateway.dyn_dev._dynalite._reader
+    for area in (1, 2):
+        reader.feed_data(bytes(DynetPacket.report_area_preset_packet(area, 4).msg))
+    reader.feed_eof()
+    await asyncio.sleep(0.05)
+    assert not mock_gateway.dyn_dev.connected
+    assert mock_gateway.dyn_dev._added_presets[2][4].is_on
+    assert _presets(mock_gateway) == []
+    mock_gateway.reset()
+
+
+@pytest.mark.asyncio
 async def test_unanswered_reconnect_query_expires(mock_gateway):
     """Test that an area that does not answer hides at most one report, briefly."""
     # Within the time that an answer may take, a report counts as the answer
