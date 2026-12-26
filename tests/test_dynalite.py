@@ -796,6 +796,31 @@ async def test_request_while_disconnected_notifies_once(mock_gateway):
 
 
 @pytest.mark.asyncio
+async def test_reconnect_twice_asks_once(mock_gateway_with_delay):
+    """Test losing the connection again before all areas were asked.
+
+    The queries that were not sent yet must not be sent as well as the new ones,
+    or the areas answer twice. A request of the application is kept.
+    """
+    mock_gateway = mock_gateway_with_delay
+    await _setup_two_areas(mock_gateway)
+    await asyncio.sleep(0.5)
+    assert await mock_gateway.answer_preset_queries({}) == [1, 2]
+    dynalite = mock_gateway.dyn_dev._dynalite
+    dynalite._message_delay = 60  # hold back the queries
+    await _reconnect(mock_gateway)
+    mock_gateway.dyn_dev.request_area_preset(2, None)
+    assert len(dynalite._out_buffer) >= 2
+    mock_gateway.reset()
+    dynalite._message_delay = 0
+    await _reconnect(mock_gateway)
+    await asyncio.sleep(0.5)
+    asked = await mock_gateway.answer_preset_queries({1: 4, 2: 1})
+    assert sorted(asked) == [1, 2, 2]
+    assert _presets(mock_gateway) == [(2, 1)]
+
+
+@pytest.mark.asyncio
 async def test_unanswered_reconnect_query_expires(mock_gateway):
     """Test that an area that does not answer hides at most one report, briefly."""
     # Within the time that an answer may take, a report counts as the answer

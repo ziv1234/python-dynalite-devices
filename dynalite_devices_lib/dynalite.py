@@ -58,8 +58,9 @@ class Dynalite:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._broadcast_func = broadcast_func
         self._in_buffer: list[int] = []
-        # Packets waiting to be sent, with the monotonic time they were queued
-        self._out_buffer: list[tuple[DynetPacket, float]] = []
+        # Packets waiting to be sent, with the monotonic time they were queued,
+        # and whether to drop them if the connection is lost before that
+        self._out_buffer: list[tuple[DynetPacket, float, bool]] = []
         self._last_sent = 0.0
         self._message_delay = MESSAGE_DELAY  # public for testing
         self._reader: asyncio.StreamReader | None = None
@@ -208,15 +209,19 @@ class Dynalite:
         }
         self.broadcast(DynetEvent(event_type=EVENT_PRESET, data=broadcast_data))
 
-    def request_channel_level(self, area: int, channel: int) -> None:
+    def request_channel_level(
+        self, area: int, channel: int, drop_on_disconnect: bool = False
+    ) -> None:
         """Request a level for a specific channel."""
         packet = DynetPacket.request_channel_level_packet(area, channel)
-        self._write_query(packet)
+        self._write_query(packet, drop_on_disconnect)
 
-    def request_area_preset(self, area: int, query_channel: int) -> None:
+    def request_area_preset(
+        self, area: int, query_channel: int, drop_on_disconnect: bool = False
+    ) -> None:
         """Request current preset of an area."""
         packet = DynetPacket.request_area_preset_packet(area, query_channel)
-        self._write_query(packet)
+        self._write_query(packet, drop_on_disconnect)
 
     def request_physical_state(
         self, device_code: int, box: int, state_type: int
@@ -358,7 +363,11 @@ class Dynalite:
         Commands queued while the gateway was unreachable would otherwise all
         be sent on reconnect, however late. Lights changing, or a lock or gate
         operating, minutes after someone asked is worse than not at all.
+
+        The queries that followed an earlier reconnect are dropped as well,
+        because everything is asked again now.
         """
+        self._out_buffer = [item for item in self._out_buffer if not item[2]]
         cutoff = time.monotonic() - QUEUED_PACKET_TIMEOUT
         fresh = [item for item in self._out_buffer if item[1] >= cutoff]
         dropped = len(self._out_buffer) - len(fresh)
@@ -371,18 +380,22 @@ class Dynalite:
             )
         self._out_buffer = fresh
 
-    def _write_query(self, packet: DynetPacket) -> None:
+    def _write_query(
+        self, packet: DynetPacket, drop_on_disconnect: bool = False
+    ) -> None:
         """Write a query, or skip it if it does not fit in a packet.
 
         The library sends queries on its own for everything in the config, so one
         for an area or channel that can't exist must not stop the setup.
         """
         try:
-            self.write(packet)
+            self.write(packet, drop_on_disconnect)
         except ValueError as err:
             LOGGER.warning("Not sending a query: %s", err)
 
-    def write(self, new_packet: DynetPacket | None = None) -> None:
+    def write(
+        self, new_packet: DynetPacket | None = None, drop_on_disconnect: bool = False
+    ) -> None:
         """Write a packet or trigger write loop.
 
         Raise ValueError if the values do not fit in a packet. Such a packet is
@@ -395,7 +408,7 @@ class Dynalite:
                 raise ValueError(
                     f"Packet {new_packet.raw_msg} has a value that does not fit"
                 ) from err
-            self._out_buffer.append((new_packet, time.monotonic()))
+            self._out_buffer.append((new_packet, time.monotonic(), drop_on_disconnect))
         if self._writer is None:
             LOGGER.debug("write before transport is ready. queuing")
             return

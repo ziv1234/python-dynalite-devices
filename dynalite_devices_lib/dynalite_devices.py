@@ -212,14 +212,20 @@ class DynaliteDevices:
             self._waiting_devices = []
         self._configured = True
 
-    def request_area_states(self) -> None:
-        """Ask for the preset and channel levels of every area, if active."""
+    def request_area_states(self, after_reconnect: bool = False) -> None:
+        """Ask for the preset and channel levels of every area, if active.
+
+        After a reconnect, the queries are only for that connection. If it is
+        lost as well, the next one asks for everything again.
+        """
         if self._active not in [ACTIVE_INIT, ACTIVE_ON]:
             return
         for area in self._area:
-            self.request_area_preset(area, self._area[area][CONF_QUERY_CHANNEL])
+            self._dynalite.request_area_preset(
+                area, self._area[area][CONF_QUERY_CHANNEL], after_reconnect
+            )
             for channel in self._area[area][CONF_CHANNEL]:
-                self.request_channel_level(area, channel)
+                self._dynalite.request_channel_level(area, channel, after_reconnect)
 
     def register_rooms(self) -> None:
         """Register the room switches from two normal presets each."""
@@ -423,7 +429,7 @@ class DynaliteDevices:
             if self._was_disconnected:
                 # Things may have changed while we couldn't hear the bus
                 self._was_disconnected = False
-                self.request_area_states()
+                self.request_area_states(after_reconnect=True)
                 self._await_reports()
         elif event.event_type == EVENT_DISCONNECTED:
             LOGGER.debug("Received DISCONNECTED message")
