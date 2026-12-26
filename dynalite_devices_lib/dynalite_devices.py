@@ -476,7 +476,8 @@ class DynaliteDevices:
     def _is_awaited_report(self, event: DynetEvent) -> bool:
         """Return whether this is an area's answer to the query after a reconnect.
 
-        Nobody selected a preset then, so the application is not notified.
+        Nobody selected a preset then, so the application is not notified. If it
+        asks as well, the area answers both queries, so one answer is left for it.
         """
         assert event.data
         area = event.data[CONF_AREA]
@@ -682,8 +683,6 @@ class DynaliteDevices:
 
     def request_area_preset(self, area: int, query_channel: int | None) -> None:
         """Send a request to an area to report the preset."""
-        # The application gets to hear the answer to its own request
-        self._awaited_reports.discard(area)
         if query_channel is None:
             if area in self._area:
                 query_channel = self._area[area][CONF_QUERY_CHANNEL]

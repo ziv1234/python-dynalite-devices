@@ -689,8 +689,8 @@ async def test_dynalite_dynet2_wait_cancelled_on_disconnect(
     assert dynalite._dynet2_wait is None
 
 
-async def _reconnect_and_ask(mock_gateway):
-    """Set up two areas, lose the connection, and wait for the new queries."""
+async def _setup_two_areas(mock_gateway):
+    """Set up two areas that are asked for their preset when connecting."""
     mock_gateway.configure_dyn_dev(
         {
             dyn_const.CONF_ACTIVE: dyn_const.ACTIVE_INIT,
@@ -699,15 +699,24 @@ async def _reconnect_and_ask(mock_gateway):
         4,
     )
     assert await mock_gateway.async_setup_dyn_dev()
-    queries = [DynetPacket.request_area_preset_packet(area, 1) for area in (1, 2)]
-    await mock_gateway.check_writes(queries)
+
+
+async def _reconnect(mock_gateway, while_disconnected=None):
+    """Lose the connection and wait until it is back."""
     with patch("dynalite_devices_lib.dynalite.CONNECTION_RETRY_DELAY", 0.1):
         await mock_gateway.shutdown()
         await asyncio.sleep(0.05)
+        if while_disconnected:
+            while_disconnected()
         await mock_gateway.async_setup_server()
         await asyncio.sleep(0.2)
-    await mock_gateway.check_writes(queries)
-    mock_gateway.update_dev_func.reset_mock()
+
+
+async def _setup_and_reconnect(mock_gateway):
+    """Set up two areas and reconnect. The new queries are not answered yet."""
+    await _setup_two_areas(mock_gateway)
+    assert await mock_gateway.answer_preset_queries({}) == [1, 2]
+    await _reconnect(mock_gateway)
 
 
 def _presets(mock_gateway):
@@ -725,59 +734,84 @@ def _presets(mock_gateway):
 @pytest.mark.asyncio
 async def test_reports_at_setup_notify(mock_gateway):
     """Test that the answers to the first queries are notified, as always."""
-    mock_gateway.configure_dyn_dev(
-        {
-            dyn_const.CONF_ACTIVE: dyn_const.ACTIVE_INIT,
-            dyn_const.CONF_AREA: {"1": {}},
-        },
-        2,
-    )
-    assert await mock_gateway.async_setup_dyn_dev()
-    await mock_gateway.check_single_write(DynetPacket.request_area_preset_packet(1, 1))
-    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
-    assert _presets(mock_gateway) == [(1, 4)]
+    await _setup_two_areas(mock_gateway)
+    assert await mock_gateway.answer_preset_queries({1: 4, 2: 1}) == [1, 2]
+    assert _presets(mock_gateway) == [(1, 4), (2, 1)]
 
 
 @pytest.mark.asyncio
 async def test_reports_after_reconnect_do_not_notify(mock_gateway):
     """Test that the answers after a reconnect only update the state."""
-    await _reconnect_and_ask(mock_gateway)
+    await _setup_and_reconnect(mock_gateway)
     # A press while the answers come in is still one
     await mock_gateway.receive(DynetPacket.select_area_preset_packet(1, 1, 0))
     assert _presets(mock_gateway) == [(1, 1)]
-    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
+    assert await mock_gateway.answer_preset_queries({1: 4, 2: 1}) == [1, 2]
     assert _presets(mock_gateway) == []
     switches = mock_gateway.dyn_dev._added_presets[1]
     assert (switches[1].is_on, switches[4].is_on) == (False, True)
-    # Only the first report of each area is an answer
-    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
-    assert _presets(mock_gateway) == [(1, 4)]
-    await mock_gateway.receive(DynetPacket.report_area_preset_packet(2, 1))
+    # The areas have answered, so any other report is not an answer. Nor is one
+    # for an area that was not asked.
+    for area in (1, 2, 3):
+        await mock_gateway.receive(DynetPacket.report_area_preset_packet(area, 4))
+    assert _presets(mock_gateway) == [(1, 4), (2, 4), (3, 4)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requests", [1, 2])
+async def test_request_before_reconnect_answer_notifies_once(mock_gateway, requests):
+    """Test a request of the application while the reconnect query is unanswered.
+
+    The area answers both queries, and only the application's one is notified.
+    """
+    await _setup_and_reconnect(mock_gateway)
+    for _ in range(requests):
+        mock_gateway.dyn_dev.request_area_preset(1, None)
+    asked = await mock_gateway.answer_preset_queries({1: 4, 2: 1})
+    assert asked == [1, 2] + [1] * requests
+    assert _presets(mock_gateway) == [(1, 4)] * requests
+
+
+@pytest.mark.asyncio
+async def test_request_after_reconnect_answer_notifies(mock_gateway):
+    """Test a request of the application once the reconnect query is answered."""
+    await _setup_and_reconnect(mock_gateway)
+    assert await mock_gateway.answer_preset_queries({1: 4, 2: 1}) == [1, 2]
     assert _presets(mock_gateway) == []
-    # Nor is one for an area that was not asked
-    await mock_gateway.receive(DynetPacket.report_area_preset_packet(3, 1))
-    assert _presets(mock_gateway) == [(3, 1)]
-
-
-@pytest.mark.asyncio
-async def test_requested_report_after_reconnect_notifies(mock_gateway):
-    """Test that the answer to a request of the application is notified."""
-    await _reconnect_and_ask(mock_gateway)
     mock_gateway.dyn_dev.request_area_preset(1, None)
-    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
+    assert await mock_gateway.answer_preset_queries({1: 4}) == [1]
     assert _presets(mock_gateway) == [(1, 4)]
 
 
 @pytest.mark.asyncio
-async def test_late_report_after_reconnect_notifies(mock_gateway):
-    """Test that an area that does not answer does not hide a much later report."""
-    with (
-        patch("dynalite_devices_lib.dynalite_devices.REPORT_TIMEOUT", 0),
-        patch("dynalite_devices_lib.dynalite_devices.MESSAGE_DELAY", 0),
-    ):
-        await _reconnect_and_ask(mock_gateway)
-    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
+async def test_request_while_disconnected_notifies_once(mock_gateway):
+    """Test a request of the application that waits for the reconnect."""
+    await _setup_two_areas(mock_gateway)
+    assert await mock_gateway.answer_preset_queries({}) == [1, 2]
+    await _reconnect(
+        mock_gateway, lambda: mock_gateway.dyn_dev.request_area_preset(1, None)
+    )
+    assert await mock_gateway.answer_preset_queries({1: 4, 2: 1}) == [1, 1, 2]
     assert _presets(mock_gateway) == [(1, 4)]
+
+
+@pytest.mark.asyncio
+async def test_unanswered_reconnect_query_expires(mock_gateway):
+    """Test that an area that does not answer hides at most one report, briefly."""
+    # Within the time that an answer may take, a report counts as the answer
+    await _setup_and_reconnect(mock_gateway)
+    assert await mock_gateway.answer_preset_queries({}) == [1, 2]
+    mock_gateway.dyn_dev.request_area_preset(1, None)
+    assert await mock_gateway.answer_preset_queries({1: 4}) == [1]
+    assert _presets(mock_gateway) == []
+    mock_gateway.dyn_dev.request_area_preset(1, None)
+    assert await mock_gateway.answer_preset_queries({1: 4}) == [1]
+    assert _presets(mock_gateway) == [(1, 4)]
+    # After that it does not
+    mock_gateway.dyn_dev._await_reports_until = 0
+    mock_gateway.dyn_dev.request_area_preset(2, None)
+    assert await mock_gateway.answer_preset_queries({2: 4}) == [2]
+    assert _presets(mock_gateway) == [(2, 4)]
 
 
 @pytest.mark.asyncio

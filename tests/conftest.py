@@ -7,6 +7,8 @@ import pytest_asyncio
 
 import dynalite_devices_lib.const as dyn_const
 from dynalite_devices_lib.dynalite_devices import DynaliteDevices
+from dynalite_devices_lib.dynet import DynetPacket
+from dynalite_devices_lib.opcodes import OpcodeType
 
 
 class MockGateway:
@@ -122,6 +124,27 @@ class MockGateway:
     async def receive(self, packet):
         """Fake a received packet."""
         await self.receive_message(packet.msg)
+
+    async def answer_preset_queries(self, presets):
+        """Answer the queries received since the last time, as areas on a bus do.
+
+        Every query gets its own answer, also when an area is asked twice. An area
+        that is not in presets does not answer. Returns the areas that were asked.
+        """
+        await asyncio.sleep(0.01)
+        packets = [self.in_buffer[i : i + 8] for i in range(0, len(self.in_buffer), 8)]
+        self.reset()
+        asked = [
+            packet[1]
+            for packet in packets
+            if packet[3] == OpcodeType.REQUEST_PRESET.value
+        ]
+        for area in asked:
+            if area in presets:
+                await self.receive(
+                    DynetPacket.report_area_preset_packet(area, presets[area])
+                )
+        return asked
 
     def configure_dyn_dev(self, config, num_devices=1):
         """Configure the DynaliteDevices."""
